@@ -1,0 +1,462 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated SmartGym user account profile and fitness goals.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "User display full name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "User email address."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 512,
+          "description": "Optional profile avatar URL."
+        },
+        "fitnessGoal": {
+          "type": "string",
+          "enum": ["Strength", "Hypertrophy", "Endurance", "General Fitness"],
+          "description": "Primary fitness objective."
+        },
+        "weeklyTargetSessions": {
+          "type": "integer",
+          "description": "Target workout sessions per week (1-7)."
+        },
+        "preferredSplit": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "description": "Preferred weekly training split."
+        },
+        "preferredUnit": {
+          "type": "string",
+          "enum": ["kg", "lb"],
+          "description": "Preferred weight measurement unit."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "fitnessGoal",
+        "weeklyTargetSessions",
+        "preferredSplit",
+        "preferredUnit",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkoutConfig": {
+      "title": "WorkoutConfig",
+      "description": "Saved single- or multi-exercise four-pin workout configuration.",
+      "type": "object",
+      "properties": {
+        "workoutId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workoutName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Back", "Chest", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Full Body", "Push", "Pull", "Upper", "Lower", "Custom"]
+        },
+        "isDraft": {
+          "type": "boolean"
+        },
+        "machineId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "machineName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "exerciseName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "targetMuscleGroup": {
+          "type": "string",
+          "enum": ["Back", "Chest", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Arms"]
+        },
+        "pins": {
+          "type": "array",
+          "description": "Four selector-pin configurations for the primary exercise."
+        },
+        "exercises": {
+          "type": "array",
+          "description": "Ordered multi-exercise configurations, each with rest interval and four pins."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workoutId",
+        "uid",
+        "workoutName",
+        "machineId",
+        "machineName",
+        "exerciseName",
+        "targetMuscleGroup",
+        "pins",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkoutPlan": {
+      "title": "WorkoutPlan",
+      "description": "User-created personal training split organizing saved workouts across training days.",
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "planName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "splitType": {
+          "type": "string",
+          "enum": ["Push Day", "Pull Day", "Leg Day", "Full Body", "Custom Workout"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "days": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["planId", "uid", "planName", "splitType", "description", "isActive", "days", "createdAt", "updatedAt"]
+    },
+    "WorkoutSession": {
+      "title": "WorkoutSession",
+      "description": "Active, paused, completed, or cancelled workout execution state.",
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": { "type": "string" },
+        "workoutId": { "type": "string" },
+        "workoutName": { "type": "string" },
+        "category": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["NOT_STARTED", "IN_PROGRESS", "PAUSED", "COMPLETED", "CANCELLED"]
+        },
+        "executionMode": {
+          "type": "string",
+          "enum": ["manual", "hardware"]
+        },
+        "planId": { "type": "string" },
+        "planDayId": { "type": "string" },
+        "startedAt": { "type": "string" },
+        "pausedAt": { "type": "string" },
+        "completedAt": { "type": "string", "format": "date-time" },
+        "accumulatedActiveSeconds": { "type": "integer" },
+        "currentExerciseIndex": { "type": "integer" },
+        "currentSetIndex": { "type": "integer" },
+        "exercises": { "type": "array" },
+        "totalPlannedSets": { "type": "integer" },
+        "completedSetsCount": { "type": "integer" },
+        "totalReps": { "type": "integer" },
+        "totalVolumeKg": { "type": "number" },
+        "maxWeightKg": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "sessionId",
+        "uid",
+        "workoutId",
+        "workoutName",
+        "category",
+        "status",
+        "executionMode",
+        "startedAt",
+        "accumulatedActiveSeconds",
+        "currentExerciseIndex",
+        "currentSetIndex",
+        "exercises",
+        "totalPlannedSets",
+        "completedSetsCount",
+        "totalReps",
+        "totalVolumeKg",
+        "maxWeightKg",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkoutHistory": {
+      "title": "WorkoutHistory",
+      "description": "Completed workout session record belonging to an authenticated user.",
+      "type": "object",
+      "properties": {
+        "historyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sessionId": { "type": "string" },
+        "workoutId": { "type": "string" },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "workoutName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "machineId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "machineName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Back", "Chest", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Full Body", "Push", "Pull", "Upper", "Lower", "Custom", "Arms"]
+        },
+        "executionMode": {
+          "type": "string",
+          "enum": ["manual", "hardware"]
+        },
+        "durationSeconds": { "type": "integer" },
+        "completedSetsCount": { "type": "integer" },
+        "totalReps": { "type": "integer" },
+        "totalVolumeKg": { "type": "number" },
+        "maxWeightKg": { "type": "number" },
+        "pins": { "type": "array" },
+        "exercises": { "type": "array" },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "historyId",
+        "uid",
+        "workoutName",
+        "machineId",
+        "machineName",
+        "category",
+        "durationSeconds",
+        "totalReps",
+        "totalVolumeKg",
+        "maxWeightKg",
+        "pins",
+        "completedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Persisted user preferences for units, theme, notifications, privacy, and BLE device defaults.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "unit": { "type": "string", "enum": ["kg", "lb"] },
+        "theme": { "type": "string", "enum": ["obsidian", "charcoal", "light"] },
+        "notifications": { "type": "object" },
+        "privacy": { "type": "object" },
+        "device": { "type": "object" },
+        "fitnessPreferences": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "unit",
+        "theme",
+        "notifications",
+        "privacy",
+        "device",
+        "fitnessPreferences",
+        "updatedAt"
+      ]
+    },
+    "PersonalRecord": {
+      "title": "PersonalRecord",
+      "description": "User personal record entry strictly tracked per exercise.",
+      "type": "object",
+      "properties": {
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "exerciseId": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "exerciseName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "machineId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "category": { "type": "string" },
+        "maxWeightKg": { "type": "number" },
+        "maxReps": { "type": "integer" },
+        "maxVolumeKg": { "type": "number" },
+        "maxSets": { "type": "integer" },
+        "achievedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recordId", "uid", "machineId", "maxWeightKg", "maxReps", "updatedAt"]
+    },
+    "UserMachine": {
+      "title": "UserMachine",
+      "description": "User-paired SmartGym machine state reference.",
+      "type": "object",
+      "properties": {
+        "machineId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "nickname": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "lastUsedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["machineId", "uid", "updatedAt"]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Paired ESP32-C3 hardware controller metadata with SHA-256 secret hash only.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "deviceName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "machineId": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "deviceSecretHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "firmwareVersion": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "pairedAt": { "type": "string", "format": "date-time" },
+        "lastConfirmedOperation": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceId", "uid", "deviceName", "machineId", "deviceSecretHash", "firmwareVersion", "pairedAt", "updatedAt"]
+    },
+    "CoachMessage": {
+      "title": "CoachMessage",
+      "description": "Immutable AI Fitness Coach conversation message belonging to an authenticated user.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sender": { "type": "string", "enum": ["user", "assistant", "system_notice"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "model": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messageId", "uid", "sender", "content", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile document owned by the authenticated user."
+    },
+    "/users/{userId}/workouts/{workoutId}": {
+      "schema": { "$ref": "#/entities/WorkoutConfig" },
+      "description": "User-saved single- or multi-exercise four-pin workout configurations."
+    },
+    "/users/{userId}/workoutPlans/{planId}": {
+      "schema": { "$ref": "#/entities/WorkoutPlan" },
+      "description": "User-created weekly or split workout plans."
+    },
+    "/users/{userId}/workoutSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/WorkoutSession" },
+      "description": "User workout execution session state and recorded set logs."
+    },
+    "/users/{userId}/workoutHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/WorkoutHistory" },
+      "description": "User-completed immutable workout history records."
+    },
+    "/users/{userId}/settings/preferences": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Persisted user preferences document."
+    },
+    "/users/{userId}/personalRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/PersonalRecord" },
+      "description": "User personal records strictly keyed per exercise."
+    },
+    "/users/{userId}/machines/{machineId}": {
+      "schema": { "$ref": "#/entities/UserMachine" },
+      "description": "User-paired machine preferences and usage metadata."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/UserDevice" },
+      "description": "User-paired ESP32-C3 hardware controller registrations."
+    },
+    "/users/{userId}/coachMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/CoachMessage" },
+      "description": "User AI Fitness Coach chat history turns."
+    }
+  }
+}

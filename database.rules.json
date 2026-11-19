@@ -1,0 +1,41 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "devices": {
+      "$deviceId": {
+        "ownerUid": {
+          ".read": "auth != null && (auth.uid === data.val() || auth.token.deviceId === $deviceId)",
+          ".write": "auth != null && !data.exists() && newData.val() === auth.uid"
+        },
+        "status": {
+          ".read": "auth != null && (root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid || auth.token.deviceId === $deviceId)",
+          ".write": "auth != null && auth.token.deviceId === $deviceId",
+          ".validate": "newData.hasChildren(['state', 'lastHeartbeatMs', 'firmwareVersion']) && (newData.child('state').val() === 'ONLINE' || newData.child('state').val() === 'OFFLINE' || newData.child('state').val() === 'SAFETY_LOCKED' || newData.child('state').val() === 'ERROR')"
+        },
+        "telemetry": {
+          ".read": "auth != null && (root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid || auth.token.deviceId === $deviceId)",
+          ".write": "auth != null && auth.token.deviceId === $deviceId"
+        },
+        "safety": {
+          ".read": "auth != null && (root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid || auth.token.deviceId === $deviceId)",
+          ".write": "auth != null && (auth.token.deviceId === $deviceId || (root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid && newData.child('eStopEngaged').val() === true))"
+        },
+        "commands": {
+          ".read": "auth != null && (root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid || auth.token.deviceId === $deviceId)",
+          "$commandId": {
+            ".write": "auth != null && root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid && !data.exists()",
+            ".validate": "newData.hasChildren(['requestId', 'pinNumber', 'requestedWeightKg', 'targetReps', 'requestedAtMs', 'expiresAtMs']) && newData.child('pinNumber').isNumber() && newData.child('pinNumber').val() >= 1 && newData.child('pinNumber').val() <= 4 && newData.child('requestedWeightKg').isNumber() && newData.child('requestedWeightKg').val() > 0 && newData.child('requestedWeightKg').val() <= 500 && newData.child('targetReps').isNumber() && newData.child('targetReps').val() >= 1 && newData.child('targetReps').val() <= 50"
+          }
+        },
+        "acknowledgements": {
+          ".read": "auth != null && (root.child('devices').child($deviceId).child('ownerUid').val() === auth.uid || auth.token.deviceId === $deviceId)",
+          "$commandId": {
+            ".write": "auth != null && auth.token.deviceId === $deviceId",
+            ".validate": "newData.hasChildren(['commandId', 'status', 'timestampMs']) && (newData.child('status').val() === 'ACCEPTED' || newData.child('status').val() === 'EXECUTING' || newData.child('status').val() === 'COMPLETED' || newData.child('status').val() === 'REJECTED' || newData.child('status').val() === 'FAILED')"
+          }
+        }
+      }
+    }
+  }
+}

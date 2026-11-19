@@ -1,0 +1,531 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Default-deny global catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Global hardened primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidMuscleCategory(cat) {
+      return cat in ['Back', 'Chest', 'Shoulders', 'Biceps', 'Triceps', 'Legs', 'Core', 'Arms'];
+    }
+
+    function isValidWorkoutCategory(cat) {
+      return isValidMuscleCategory(cat) || cat in ['Full Body', 'Push', 'Pull', 'Upper', 'Lower', 'Custom'];
+    }
+
+    // Entity validators (Pillar 2: Validation Blueprints)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'fitnessGoal',
+          'weeklyTargetSessions', 'preferredSplit', 'preferredUnit',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'photoURL', 'fitnessGoal',
+          'weeklyTargetSessions', 'preferredSplit', 'preferredUnit',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 512))
+        && data.fitnessGoal in ['Strength', 'Hypertrophy', 'Endurance', 'General Fitness']
+        && data.weeklyTargetSessions is int && data.weeklyTargetSessions >= 1 && data.weeklyTargetSessions <= 7
+        && data.preferredSplit is string && data.preferredSplit.size() >= 2 && data.preferredSplit.size() <= 60
+        && data.preferredUnit in ['kg', 'lb']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPinItem(pin) {
+      return pin is map
+        && pin.keys().hasAll(['pinNumber', 'enabled', 'weight', 'repetitions'])
+        && pin.keys().hasOnly(['pinNumber', 'enabled', 'weight', 'repetitions'])
+        && pin.pinNumber is int && pin.pinNumber >= 1 && pin.pinNumber <= 4
+        && pin.enabled is bool
+        && (pin.weight is int || pin.weight is float) && pin.weight > 0 && pin.weight <= 500
+        && pin.repetitions is int && pin.repetitions >= 1 && pin.repetitions <= 50;
+    }
+
+    function isValidPinArray(pins) {
+      return pins is list && pins.size() == 4
+        && isValidPinItem(pins[0])
+        && isValidPinItem(pins[1])
+        && isValidPinItem(pins[2])
+        && isValidPinItem(pins[3])
+        && (pins[0].enabled || pins[1].enabled || pins[2].enabled || pins[3].enabled);
+    }
+
+    function isValidWorkoutConfig(data, userId, workoutId) {
+      return data.keys().hasAll([
+          'workoutId', 'uid', 'workoutName', 'machineId', 'machineName',
+          'exerciseName', 'targetMuscleGroup', 'pins', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'workoutId', 'uid', 'workoutName', 'category', 'isDraft',
+          'machineId', 'machineName', 'exerciseName', 'targetMuscleGroup',
+          'pins', 'exercises', 'createdAt', 'updatedAt'
+        ])
+        && data.workoutId == workoutId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.workoutName is string && data.workoutName.size() >= 2 && data.workoutName.size() <= 60
+        && (!('category' in data) || isValidWorkoutCategory(data.category))
+        && (!('isDraft' in data) || data.isDraft is bool)
+        && data.machineId is string && data.machineId.size() >= 2 && data.machineId.size() <= 64 && data.machineId.matches('^[a-z0-9\\-]+$')
+        && data.machineName is string && data.machineName.size() >= 2 && data.machineName.size() <= 80
+        && data.exerciseName is string && data.exerciseName.size() >= 2 && data.exerciseName.size() <= 80
+        && isValidMuscleCategory(data.targetMuscleGroup)
+        && isValidPinArray(data.pins)
+        && (!('exercises' in data) || (data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 12))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkoutPlan(data, userId, planId) {
+      return data.keys().hasAll([
+          'planId', 'uid', 'planName', 'splitType', 'description',
+          'isActive', 'days', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'planId', 'uid', 'planName', 'splitType', 'description',
+          'isActive', 'days', 'createdAt', 'updatedAt'
+        ])
+        && data.planId == planId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.planName is string && data.planName.size() >= 2 && data.planName.size() <= 80
+        && data.splitType in ['Push Day', 'Pull Day', 'Leg Day', 'Full Body', 'Custom Workout']
+        && data.description is string && data.description.size() <= 300
+        && data.isActive is bool
+        && data.days is list && data.days.size() <= 14
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkoutSession(data, userId, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'uid', 'workoutId', 'workoutName', 'category',
+          'status', 'executionMode', 'planId', 'planDayId', 'startedAt',
+          'pausedAt', 'completedAt', 'accumulatedActiveSeconds',
+          'currentExerciseIndex', 'currentSetIndex', 'exercises',
+          'totalPlannedSets', 'completedSetsCount', 'totalReps',
+          'totalVolumeKg', 'maxWeightKg', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'uid', 'workoutId', 'workoutName', 'category',
+          'status', 'executionMode', 'planId', 'planDayId', 'startedAt',
+          'pausedAt', 'completedAt', 'accumulatedActiveSeconds',
+          'currentExerciseIndex', 'currentSetIndex', 'exercises',
+          'totalPlannedSets', 'completedSetsCount', 'totalReps',
+          'totalVolumeKg', 'maxWeightKg', 'createdAt', 'updatedAt'
+        ])
+        && data.sessionId == sessionId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.workoutId is string && data.workoutId.size() >= 1 && data.workoutId.size() <= 128
+        && data.workoutName is string && data.workoutName.size() >= 2 && data.workoutName.size() <= 60
+        && isValidWorkoutCategory(data.category)
+        && data.status in ['NOT_STARTED', 'IN_PROGRESS', 'PAUSED', 'COMPLETED', 'CANCELLED']
+        && data.executionMode in ['manual', 'hardware']
+        && (data.planId == null || (data.planId is string && data.planId.size() <= 128))
+        && (data.planDayId == null || (data.planDayId is string && data.planDayId.size() <= 128))
+        && data.startedAt is string && data.startedAt.size() >= 10 && data.startedAt.size() <= 64
+        && (data.pausedAt == null || (data.pausedAt is string && data.pausedAt.size() <= 64))
+        && (data.completedAt == null || data.completedAt is timestamp)
+        && data.accumulatedActiveSeconds is int && data.accumulatedActiveSeconds >= 0 && data.accumulatedActiveSeconds <= 86400
+        && data.currentExerciseIndex is int && data.currentExerciseIndex >= 0 && data.currentExerciseIndex <= 12
+        && data.currentSetIndex is int && data.currentSetIndex >= 0 && data.currentSetIndex <= 12
+        && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 12
+        && data.totalPlannedSets is int && data.totalPlannedSets >= 1 && data.totalPlannedSets <= 100
+        && data.completedSetsCount is int && data.completedSetsCount >= 0 && data.completedSetsCount <= 100
+        && data.totalReps is int && data.totalReps >= 0 && data.totalReps <= 5000
+        && (data.totalVolumeKg is int || data.totalVolumeKg is float) && data.totalVolumeKg >= 0
+        && (data.maxWeightKg is int || data.maxWeightKg is float) && data.maxWeightKg >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkoutHistory(data, userId, historyId) {
+      return data.keys().hasAll([
+          'historyId', 'uid', 'workoutName', 'machineId', 'machineName',
+          'category', 'durationSeconds', 'totalReps', 'totalVolumeKg',
+          'maxWeightKg', 'pins', 'completedAt'
+        ])
+        && data.keys().hasOnly([
+          'historyId', 'sessionId', 'workoutId', 'uid', 'workoutName',
+          'machineId', 'machineName', 'category', 'executionMode',
+          'durationSeconds', 'completedSetsCount', 'totalReps', 'totalVolumeKg',
+          'maxWeightKg', 'pins', 'exercises', 'completedAt'
+        ])
+        && data.historyId == historyId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
+        && (!('workoutId' in data) || (data.workoutId is string && data.workoutId.size() <= 128))
+        && data.workoutName is string && data.workoutName.size() >= 2 && data.workoutName.size() <= 60
+        && data.machineId is string && data.machineId.size() >= 2 && data.machineId.size() <= 64
+        && data.machineName is string && data.machineName.size() >= 2 && data.machineName.size() <= 80
+        && isValidWorkoutCategory(data.category)
+        && (!('executionMode' in data) || data.executionMode in ['manual', 'hardware'])
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
+        && (!('completedSetsCount' in data) || (data.completedSetsCount is int && data.completedSetsCount >= 0 && data.completedSetsCount <= 100))
+        && data.totalReps is int && data.totalReps >= 0 && data.totalReps <= 5000
+        && (data.totalVolumeKg is int || data.totalVolumeKg is float) && data.totalVolumeKg >= 0
+        && (data.maxWeightKg is int || data.maxWeightKg is float) && data.maxWeightKg >= 0
+        && data.pins is list && data.pins.size() == 4
+        && (!('exercises' in data) || (data.exercises is list && data.exercises.size() <= 12))
+        && data.completedAt is timestamp;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'unit', 'theme', 'notifications', 'privacy',
+          'device', 'fitnessPreferences', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'unit', 'theme', 'notifications', 'privacy',
+          'device', 'fitnessPreferences', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.unit in ['kg', 'lb']
+        && data.theme in ['obsidian', 'charcoal', 'light']
+        && data.notifications is map
+        && data.notifications.keys().hasAll(['workoutReminders', 'restTimerCue', 'pinChangeAlert'])
+        && data.notifications.keys().hasOnly(['workoutReminders', 'restTimerCue', 'pinChangeAlert'])
+        && data.notifications.workoutReminders is bool
+        && data.notifications.restTimerCue is bool
+        && data.notifications.pinChangeAlert is bool
+        && data.privacy is map
+        && data.privacy.keys().hasAll(['analyticsOptIn', 'shareProgressWithCoach'])
+        && data.privacy.keys().hasOnly(['analyticsOptIn', 'shareProgressWithCoach'])
+        && data.privacy.analyticsOptIn is bool
+        && data.privacy.shareProgressWithCoach is bool
+        && data.device is map
+        && data.device.keys().hasAll(['autoReconnectBle', 'scanTimeoutSeconds'])
+        && data.device.keys().hasOnly(['autoReconnectBle', 'scanTimeoutSeconds'])
+        && data.device.autoReconnectBle is bool
+        && data.device.scanTimeoutSeconds is int && data.device.scanTimeoutSeconds >= 5 && data.device.scanTimeoutSeconds <= 60
+        && data.fitnessPreferences is map
+        && data.fitnessPreferences.keys().hasAll(['warmUpReminder', 'autoProgressionOptIn'])
+        && data.fitnessPreferences.keys().hasOnly(['warmUpReminder', 'autoProgressionOptIn'])
+        && data.fitnessPreferences.warmUpReminder is bool
+        && data.fitnessPreferences.autoProgressionOptIn is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPersonalRecord(data, userId, recordId) {
+      return data.keys().hasAll(['recordId', 'uid', 'machineId', 'maxWeightKg', 'maxReps', 'updatedAt'])
+        && data.keys().hasOnly([
+          'recordId', 'uid', 'exerciseId', 'exerciseName', 'machineId',
+          'category', 'maxWeightKg', 'maxReps', 'maxVolumeKg', 'maxSets',
+          'achievedAt', 'updatedAt'
+        ])
+        && data.recordId == recordId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && (!('exerciseId' in data) || (data.exerciseId is string && data.exerciseId.size() >= 2 && data.exerciseId.size() <= 80))
+        && (!('exerciseName' in data) || (data.exerciseName is string && data.exerciseName.size() >= 2 && data.exerciseName.size() <= 80))
+        && data.machineId is string && data.machineId.size() >= 2 && data.machineId.size() <= 64
+        && (!('category' in data) || isValidMuscleCategory(data.category))
+        && (data.maxWeightKg is int || data.maxWeightKg is float) && data.maxWeightKg >= 0
+        && data.maxReps is int && data.maxReps >= 0 && data.maxReps <= 500
+        && (!('maxVolumeKg' in data) || ((data.maxVolumeKg is int || data.maxVolumeKg is float) && data.maxVolumeKg >= 0))
+        && (!('maxSets' in data) || (data.maxSets is int && data.maxSets >= 0 && data.maxSets <= 100))
+        && (!('achievedAt' in data) || data.achievedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserMachine(data, userId, machineId) {
+      return data.keys().hasAll(['machineId', 'uid', 'updatedAt'])
+        && data.keys().hasOnly(['machineId', 'uid', 'nickname', 'lastUsedAt', 'updatedAt'])
+        && data.machineId == machineId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && (!('nickname' in data) || (data.nickname is string && data.nickname.size() >= 1 && data.nickname.size() <= 80))
+        && (!('lastUsedAt' in data) || data.lastUsedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserDevice(data, userId, deviceId) {
+      return data.keys().hasAll([
+          'deviceId', 'uid', 'deviceName', 'machineId',
+          'deviceSecretHash', 'firmwareVersion', 'pairedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'deviceId', 'uid', 'deviceName', 'machineId',
+          'deviceSecretHash', 'firmwareVersion', 'pairedAt',
+          'lastConfirmedOperation', 'updatedAt'
+        ])
+        && data.deviceId == deviceId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.deviceName is string && data.deviceName.size() >= 2 && data.deviceName.size() <= 60
+        && data.machineId is string && data.machineId.size() >= 2 && data.machineId.size() <= 64
+        && data.deviceSecretHash is string && data.deviceSecretHash.size() == 64
+        && data.firmwareVersion is string && data.firmwareVersion.size() >= 1 && data.firmwareVersion.size() <= 32
+        && data.pairedAt is string && data.pairedAt.size() >= 10 && data.pairedAt.size() <= 64
+        && (!('lastConfirmedOperation' in data) || data.lastConfirmedOperation == null || (data.lastConfirmedOperation is string && data.lastConfirmedOperation.size() <= 160))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCoachMessage(data, userId, messageId) {
+      return data.keys().hasAll(['messageId', 'uid', 'sender', 'content', 'createdAt'])
+        && data.keys().hasOnly(['messageId', 'uid', 'sender', 'content', 'model', 'createdAt'])
+        && data.messageId == messageId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.sender in ['user', 'assistant', 'system_notice']
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 4000
+        && (!('model' in data) || data.model == null || (data.model is string && data.model.size() <= 64))
+        && data.createdAt is timestamp;
+    }
+
+    // User profile document: strictly owner-only (PII isolation)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'photoURL', 'fitnessGoal', 'weeklyTargetSessions',
+          'preferredSplit', 'preferredUnit', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Saved workout configurations
+      match /workouts/{workoutId} {
+        allow get: if isOwner(userId) && isValidId(workoutId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(workoutId)
+          && isValidWorkoutConfig(incoming(), userId, workoutId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(workoutId)
+          && isValidWorkoutConfig(incoming(), userId, workoutId)
+          && incoming().workoutId == existing().workoutId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'workoutName', 'category', 'isDraft', 'machineId', 'machineName',
+            'exerciseName', 'targetMuscleGroup', 'pins', 'exercises', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(workoutId);
+      }
+
+      // Personal workout plans
+      match /workoutPlans/{planId} {
+        allow get: if isOwner(userId) && isValidId(planId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(planId)
+          && isValidWorkoutPlan(incoming(), userId, planId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(planId)
+          && isValidWorkoutPlan(incoming(), userId, planId)
+          && incoming().planId == existing().planId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'planName', 'splitType', 'description', 'isActive', 'days', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(planId);
+      }
+
+      // Workout execution sessions (terminal state locked once COMPLETED or CANCELLED)
+      match /workoutSessions/{sessionId} {
+        allow get: if isOwner(userId) && isValidId(sessionId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(sessionId)
+          && isValidWorkoutSession(incoming(), userId, sessionId)
+          && incoming().status in ['NOT_STARTED', 'IN_PROGRESS']
+          && incoming().completedAt == null
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(sessionId)
+          && !(existing().status in ['COMPLETED', 'CANCELLED'])
+          && isValidWorkoutSession(incoming(), userId, sessionId)
+          && incoming().sessionId == existing().sessionId
+          && incoming().uid == existing().uid
+          && incoming().workoutId == existing().workoutId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (incoming().status == 'COMPLETED' && incoming().completedAt == request.time)
+            || (incoming().status == 'CANCELLED' && incoming().completedAt == request.time)
+            || (incoming().status in ['IN_PROGRESS', 'PAUSED'] && incoming().completedAt == null)
+          )
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'pausedAt', 'completedAt', 'accumulatedActiveSeconds',
+            'currentExerciseIndex', 'currentSetIndex', 'exercises',
+            'completedSetsCount', 'totalReps', 'totalVolumeKg', 'maxWeightKg', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(sessionId);
+      }
+
+      // Workout history records (owner-only, immutable once recorded; path enforces user isolation for ordered pagination)
+      match /workoutHistory/{historyId} {
+        allow get: if isOwner(userId) && isValidId(historyId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId)
+          && isValidId(historyId)
+          && isValidWorkoutHistory(incoming(), userId, historyId)
+          && incoming().completedAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(historyId);
+      }
+
+      // User preferences document
+      match /settings/preferences {
+        allow get: if isOwner(userId) && isValidId(userId);
+        allow list: if false;
+        allow create: if isOwner(userId)
+          && isValidId(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'unit', 'theme', 'notifications', 'privacy',
+            'device', 'fitnessPreferences', 'updatedAt'
+          ]);
+        allow delete: if false;
+      }
+
+      // Personal records (strictly per exercise)
+      match /personalRecords/{recordId} {
+        allow get: if isOwner(userId) && isValidId(recordId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(recordId)
+          && isValidPersonalRecord(incoming(), userId, recordId)
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(recordId)
+          && isValidPersonalRecord(incoming(), userId, recordId)
+          && incoming().recordId == existing().recordId
+          && incoming().uid == existing().uid
+          && incoming().machineId == existing().machineId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'exerciseId', 'exerciseName', 'category',
+            'maxWeightKg', 'maxReps', 'maxVolumeKg', 'maxSets',
+            'achievedAt', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      // User machines
+      match /machines/{machineId} {
+        allow get: if isOwner(userId) && isValidId(machineId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(machineId)
+          && isValidUserMachine(incoming(), userId, machineId)
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(machineId)
+          && isValidUserMachine(incoming(), userId, machineId)
+          && incoming().machineId == existing().machineId
+          && incoming().uid == existing().uid
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'nickname', 'lastUsedAt', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(machineId);
+      }
+
+      // Paired ESP32-C3 hardware controllers (stores hashed credentials only; never plaintext secrets)
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(deviceId)
+          && isValidUserDevice(incoming(), userId, deviceId)
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(deviceId)
+          && isValidUserDevice(incoming(), userId, deviceId)
+          && incoming().deviceId == existing().deviceId
+          && incoming().uid == existing().uid
+          && incoming().pairedAt == existing().pairedAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'deviceName', 'machineId', 'deviceSecretHash',
+            'firmwareVersion', 'lastConfirmedOperation', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      // Persisted AI Fitness Coach chat messages (owner-only, immutable turns)
+      match /coachMessages/{messageId} {
+        allow get: if isOwner(userId) && isValidId(messageId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId)
+          && isValidId(messageId)
+          && isValidCoachMessage(incoming(), userId, messageId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(messageId);
+      }
+    }
+  }
+}
