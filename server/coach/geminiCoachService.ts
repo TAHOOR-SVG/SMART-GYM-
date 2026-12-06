@@ -4,8 +4,9 @@ import {
   type SanitizedCoachContext,
 } from './contextBuilder.ts';
 
-const GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+const GEMINI_PRIMARY_MODEL = process.env.GEMINI_MODEL?.trim() || 'gemini-4-hydrogen';
 const GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const GEMINI_PUBLIC_FALLBACK_MODEL = 'gemini-2.5-flash';
 const GEMINI_MODEL = GEMINI_PRIMARY_MODEL;
 
 export class CoachServiceError extends Error {
@@ -139,13 +140,13 @@ async function runWithTimeoutAndRetry<T>(
     now < primaryDegradedUntilMs
       ? [
           { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 0 },
+          { model: GEMINI_PUBLIC_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 400 },
           { model: GEMINI_PRIMARY_MODEL, timeoutMs: 12_000, delayBeforeMs: 500 },
-          { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 1_200 },
         ]
       : [
           { model: GEMINI_PRIMARY_MODEL, timeoutMs: 9_000, delayBeforeMs: 0 },
           { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 300 },
-          { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 1_500 },
+          { model: GEMINI_PUBLIC_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 800 },
         ];
   let lastError: unknown = null;
 
@@ -190,15 +191,16 @@ async function runWithTimeoutAndRetry<T>(
       console.error(
         `[GeminiCoach] Attempt ${i + 1} (${model}) failed after ${elapsedMs}ms: ${msg}`
       );
+      const isModelNotFound = /404|NOT_FOUND|is not found|not supported for generateContent/i.test(msg);
       const isTimeoutOrTransient =
         (err instanceof CoachServiceError && err.statusCode === 504) ||
         /504|DEADLINE_EXCEEDED|503|UNAVAILABLE|502|500|429|RESOURCE_EXHAUSTED|ECONNRESET|ETIMEDOUT|ABORT_ERR|aborted|fetch failed/i.test(
           msg
         );
-      if (model === GEMINI_PRIMARY_MODEL && isTimeoutOrTransient) {
+      if (model === GEMINI_PRIMARY_MODEL && (isTimeoutOrTransient || isModelNotFound)) {
         primaryDegradedUntilMs = Date.now() + 120_000;
       }
-      if (i < attempts.length - 1 && isTimeoutOrTransient) {
+      if (i < attempts.length - 1 && (isTimeoutOrTransient || isModelNotFound)) {
         continue;
       }
       break;

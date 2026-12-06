@@ -4,6 +4,7 @@ import {
   ProgressionRecommendationsResult,
   WorkoutAnalysisResult,
 } from '../types';
+import { apiUrl } from './apiConfig';
 import { auth } from './firebase/firebase';
 
 export class CoachApiError extends Error {
@@ -53,7 +54,7 @@ async function parseCoachResponse<T>(res: Response): Promise<T> {
 }
 
 export async function fetchCoachHealth(): Promise<CoachHealthStatus> {
-  const res = await fetch('/api/coach/health');
+  const res = await fetch(apiUrl('/api/coach/health'));
   return parseCoachResponse<CoachHealthStatus>(res);
 }
 
@@ -75,7 +76,7 @@ export async function sendCoachChatMessage(params: {
       content: m.content.trim().slice(0, 1200),
     }));
 
-  const res = await fetch('/api/coach/chat', {
+  const res = await fetch(apiUrl('/api/coach/chat'), {
     method: 'POST',
     headers,
     body: JSON.stringify({
@@ -105,7 +106,7 @@ export async function sendCoachChatMessage(params: {
 
 export async function requestWorkoutAnalysis(): Promise<WorkoutAnalysisResult> {
   const headers = await getBearerHeaders();
-  const res = await fetch('/api/coach/analyze', {
+  const res = await fetch(apiUrl('/api/coach/analyze'), {
     method: 'POST',
     headers,
     body: JSON.stringify({}),
@@ -115,7 +116,7 @@ export async function requestWorkoutAnalysis(): Promise<WorkoutAnalysisResult> {
 
 export async function requestProgressionRecommendations(): Promise<ProgressionRecommendationsResult> {
   const headers = await getBearerHeaders();
-  const res = await fetch('/api/coach/recommendations', {
+  const res = await fetch(apiUrl('/api/coach/recommendations'), {
     method: 'POST',
     headers,
     body: JSON.stringify({}),

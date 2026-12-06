@@ -2,6 +2,7 @@ import 'dotenv/config';
 import dns from 'node:dns';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 dns.setDefaultResultOrder('ipv4first');
@@ -181,9 +182,47 @@ function authenticateEsp32Middleware(req: RawBodyRequest, res: Response, next: N
   }
 }
 
+function resolveAllowedCorsOrigins(): Set<string> {
+  const origins = new Set<string>([
+    'https://smartgymofficial.netlify.app',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+  ]);
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl && /^https?:\/\//i.test(appUrl)) {
+    origins.add(appUrl.replace(/\/+$/, ''));
+  }
+  const extra = process.env.CORS_ORIGIN?.trim();
+  if (extra) {
+    for (const item of extra.split(',')) {
+      const cleaned = item.trim().replace(/\/+$/, '');
+      if (cleaned) origins.add(cleaned);
+    }
+  }
+  return origins;
+}
+
 export async function createSmartGymServer() {
   const app = express();
   app.disable('x-powered-by');
+
+  const allowedOrigins = resolveAllowedCorsOrigins();
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin.replace(/\/+$/, ''))) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.sendStatus(204);
+      return;
+    }
+    next();
+  });
 
   app.use(
     express.json({
@@ -595,8 +634,8 @@ export async function createSmartGymServer() {
 }
 
 const isDirectEntry =
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 
 if (isDirectEntry) {
   const port = Number(process.env.PORT) || 3000;

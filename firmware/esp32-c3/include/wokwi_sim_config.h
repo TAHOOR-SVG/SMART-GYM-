@@ -3,13 +3,14 @@
 
 #if WOKWI_SIMULATION == 1
 
-// Configurable SmartGym backend HTTPS URL for Wokwi simulation.
-// Override at build time with:
-//   export SMARTGYM_SERVER_URL="https://your-smartgym-instance.run.app"
-// or at runtime via Serial command:
-//   URL https://your-smartgym-instance.run.app
+// Configurable SmartGym backend URL for Wokwi simulation.
+// Defaults to Wokwi VS Code Private Gateway -> local SmartGym server on port 3000.
+// For cloud Wokwi (wokwi.com) or hosted backend, override at build time with:
+//   export SMARTGYM_SERVER_URL="https://your-smartgym-backend-url"
+// or at runtime via Serial Monitor command:
+//   URL https://your-smartgym-backend-url
 #ifndef SMARTGYM_DEFAULT_SIM_SERVER_URL
-#define SMARTGYM_DEFAULT_SIM_SERVER_URL "https://ais-dev-g43moqzrhlpn2mcmj7aeim-571213881980.asia-east1.run.app"
+#define SMARTGYM_DEFAULT_SIM_SERVER_URL "http://host.wokwi.internal:3000"
 #endif
 
 // Wokwi simulator TLS mode:

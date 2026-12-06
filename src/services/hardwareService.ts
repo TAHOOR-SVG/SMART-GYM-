@@ -1,4 +1,5 @@
 import { HardwareDeviceSnapshot, PinCommandRecord, PinNumber } from '../types';
+import { apiUrl } from './apiConfig';
 import { auth } from './firebase/firebase';
 
 export class ApiClientError extends Error {
@@ -38,7 +39,7 @@ async function parseResponse<T>(res: Response): Promise<T> {
 
 export async function fetchPairedDevices(): Promise<HardwareDeviceSnapshot[]> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/devices', { headers });
+  const res = await fetch(apiUrl('/api/devices'), { headers });
   const data = await parseResponse<{ devices: HardwareDeviceSnapshot[] }>(res);
   return data.devices ?? [];
 }
@@ -53,7 +54,7 @@ export async function initDevicePairing(params: {
   expiresAt: string;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/devices/pair/init', {
+  const res = await fetch(apiUrl('/api/devices/pair/init'), {
     method: 'POST',
     headers,
     body: JSON.stringify(params),
@@ -71,7 +72,7 @@ export async function completeDevicePairing(params: {
   deviceSecret: string;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/devices/pair/verify', {
+  const res = await fetch(apiUrl('/api/devices/pair/verify'), {
     method: 'POST',
     headers,
     body: JSON.stringify(params),
@@ -81,7 +82,7 @@ export async function completeDevicePairing(params: {
 
 export async function unpairDevice(deviceId: string): Promise<void> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}`, {
+  const res = await fetch(apiUrl(`/api/devices/${encodeURIComponent(deviceId)}`), {
     method: 'DELETE',
     headers,
   });
@@ -90,7 +91,7 @@ export async function unpairDevice(deviceId: string): Promise<void> {
 
 export async function connectDevice(deviceId: string): Promise<HardwareDeviceSnapshot> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/connect`, {
+  const res = await fetch(apiUrl(`/api/devices/${encodeURIComponent(deviceId)}/connect`), {
     method: 'POST',
     headers,
   });
@@ -100,7 +101,7 @@ export async function connectDevice(deviceId: string): Promise<HardwareDeviceSna
 
 export async function disconnectDevice(deviceId: string): Promise<HardwareDeviceSnapshot> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/disconnect`, {
+  const res = await fetch(apiUrl(`/api/devices/${encodeURIComponent(deviceId)}/disconnect`), {
     method: 'POST',
     headers,
   });
@@ -113,7 +114,7 @@ export async function triggerDeviceEmergencyStop(
   reason?: string
 ): Promise<HardwareDeviceSnapshot> {
   const headers = await getAuthHeaders();
-  const res = await fetch(`/api/devices/${encodeURIComponent(deviceId)}/estop`, {
+  const res = await fetch(apiUrl(`/api/devices/${encodeURIComponent(deviceId)}/estop`), {
     method: 'POST',
     headers,
     body: JSON.stringify({ reason }),
@@ -133,7 +134,7 @@ export async function sendPinCommand(params: {
   const requestId =
     params.requestId ?? `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const res = await fetch(
-    `/api/devices/${encodeURIComponent(params.deviceId)}/commands`,
+    apiUrl(`/api/devices/${encodeURIComponent(params.deviceId)}/commands`),
     {
       method: 'POST',
       headers,
@@ -164,7 +165,7 @@ export function subscribeHardwareDevicesStream(params: {
     try {
       const token = await currentUser.getIdToken();
       if (closed) return;
-      source = new EventSource(`/api/devices/stream?token=${encodeURIComponent(token)}`);
+      source = new EventSource(apiUrl(`/api/devices/stream?token=${encodeURIComponent(token)}`));
       source.onmessage = (event) => {
         try {
           const parsed = JSON.parse(event.data) as {
