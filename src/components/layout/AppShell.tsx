@@ -6,6 +6,7 @@ import {
   Cpu,
   Dumbbell,
   History,
+  Layers,
   LayoutDashboard,
   MessageSquareCode,
   Play,
@@ -24,6 +25,7 @@ import { TopBar } from './TopBar';
 
 const ICON_MAP: Record<NavRouteItem['iconName'], React.ComponentType<{ className?: string }>> = {
   LayoutDashboard,
+  Layers,
   Dumbbell,
   SlidersHorizontal,
   CalendarDays,

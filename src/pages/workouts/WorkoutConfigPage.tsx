@@ -5,6 +5,7 @@ import {
   ArrowDown,
   ArrowUp,
   Copy,
+  Layers,
   Play,
   Plus,
   PlusCircle,
@@ -36,6 +37,7 @@ import {
   WorkoutConfig,
   WorkoutExerciseConfig,
 } from '../../types';
+import { MAX_EXERCISE_NOTES_LENGTH } from '../../utils/workoutCards';
 import {
   buildWorkoutExerciseFromCatalogue,
   computeWorkoutSummary,
@@ -100,6 +102,8 @@ export default function WorkoutConfigPage() {
     duplicateSavedWorkoutByConfig,
     deleteSavedWorkoutById,
     setActiveWorkoutConfig,
+    createCardFromWorkout,
+    cardsMutating,
     activeSession,
     startWorkoutSession,
     sessionMutating,
@@ -255,6 +259,14 @@ export default function WorkoutConfigPage() {
     updateExercisesList(next);
   };
 
+  const handleExerciseNotesChange = (itemId: string, notes: string) => {
+    const trimmed = notes.slice(0, MAX_EXERCISE_NOTES_LENGTH);
+    const next = exercises.map((ex) =>
+      ex.id === itemId ? { ...ex, notes: trimmed } : ex
+    );
+    updateExercisesList(next);
+  };
+
   const handleLoadExample = () => {
     const base = getExerciseById('ex-lat-pulldown-wide') ?? EXERCISE_CATALOGUE[0];
     const second = getExerciseById('ex-seated-cable-row') ?? EXERCISE_CATALOGUE[1];
@@ -334,6 +346,36 @@ export default function WorkoutConfigPage() {
         variant: 'error',
       });
       return null;
+    }
+  };
+
+  const handleSaveAsWorkoutCard = async () => {
+    if (cardsMutating) return;
+    setSubmittedOnce(true);
+    if (!validation.valid) {
+      pushToast({
+        title: 'Resolve validation errors first',
+        description: 'Ensure workout name and enabled selector pins are valid before creating a card.',
+        variant: 'error',
+      });
+      return;
+    }
+    try {
+      const created = await createCardFromWorkout(normalizedDraft, {
+        status: normalizedDraft.isDraft ? 'draft' : 'active',
+      });
+      pushToast({
+        title: 'Saved to My Workout Cards',
+        description: `"${created.name}" is now available in My Workout Cards.`,
+        variant: 'success',
+      });
+      navigate('/cards');
+    } catch (err) {
+      pushToast({
+        title: 'Unable to create Workout Card',
+        description: err instanceof Error ? err.message : 'Could not save Workout Card.',
+        variant: 'error',
+      });
     }
   };
 
@@ -629,6 +671,24 @@ export default function WorkoutConfigPage() {
                     </div>
                   )}
 
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={`notes-${item.id}`}
+                      className="block text-xs font-medium text-[var(--sg-text-secondary)]"
+                    >
+                      Exercise Notes (Optional · max {MAX_EXERCISE_NOTES_LENGTH} chars)
+                    </label>
+                    <input
+                      id={`notes-${item.id}`}
+                      type="text"
+                      maxLength={MAX_EXERCISE_NOTES_LENGTH}
+                      value={item.notes ?? ''}
+                      onChange={(e) => handleExerciseNotesChange(item.id, e.target.value)}
+                      placeholder="e.g., Control 2-second negative, keep elbows tucked"
+                      className="w-full min-h-[40px] rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] px-3 text-xs text-[var(--sg-text-primary)] placeholder:text-[var(--sg-text-secondary)]/60 focus:outline-none focus:border-[#E63946]"
+                    />
+                  </div>
+
                   {machine && (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       {item.pins.map((pin) => (
@@ -694,6 +754,16 @@ export default function WorkoutConfigPage() {
                 Save Draft
               </Button>
             </div>
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              loading={cardsMutating}
+              onClick={() => void handleSaveAsWorkoutCard()}
+            >
+              <Layers className="h-4 w-4 text-[#E63946]" aria-hidden="true" />
+              Save as Workout Card
+            </Button>
           </div>
 
           <Card padding="md" className="space-y-3">

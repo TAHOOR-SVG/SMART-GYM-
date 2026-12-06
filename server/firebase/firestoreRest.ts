@@ -101,17 +101,37 @@ export async function getFirestoreDocAsUser<T = Record<string, unknown>>(
   return decodeDocFields(parsed) as T;
 }
 
+interface FirestoreRunQueryRow {
+  document?: FirestoreDocumentResponse;
+  readTime?: string;
+}
+
 export async function listFirestoreCollectionAsUser<T = Record<string, unknown>>(
   collectionPath: string,
   idToken: string,
   pageSize = 50
 ): Promise<T[]> {
-  const url = `${getFirestoreBaseUrl()}/${collectionPath}?pageSize=${pageSize}`;
+  const segments = collectionPath.split('/').filter(Boolean);
+  const collectionId = segments.pop();
+  if (!collectionId) return [];
+
+  const parentPath = segments.join('/');
+  const baseUrl = getFirestoreBaseUrl();
+  const url = parentPath ? `${baseUrl}/${parentPath}:runQuery` : `${baseUrl}:runQuery`;
+
   const response = await fetch(url, {
+    method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
       Accept: 'application/json',
     },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId }],
+        limit: pageSize,
+      },
+    }),
   });
 
   if (response.status === 404) return [];
@@ -120,8 +140,10 @@ export async function listFirestoreCollectionAsUser<T = Record<string, unknown>>
     throw new Error(`Firestore list failed (${response.status}): ${errText || collectionPath}`);
   }
 
-  const parsed = (await response.json()) as FirestoreListResponse;
-  return (parsed.documents ?? []).map((d) => decodeDocFields(d) as T);
+  const parsed = (await response.json()) as FirestoreRunQueryRow[];
+  return (Array.isArray(parsed) ? parsed : [])
+    .filter((row): row is { document: FirestoreDocumentResponse } => Boolean(row.document))
+    .map((row) => decodeDocFields(row.document) as T);
 }
 
 export async function upsertFirestoreDocAsUser(

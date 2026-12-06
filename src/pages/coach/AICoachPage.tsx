@@ -47,6 +47,8 @@ export default function AICoachPage() {
     clearCoachMessages,
     savedConfigs,
     updateSavedWorkout,
+    workoutCards,
+    updateWorkoutCard,
     settings,
     pushToast,
   } = useAppState();
@@ -115,6 +117,69 @@ export default function AICoachPage() {
 
   const handleApplyRecommendation = async () => {
     if (!reviewRec) return;
+
+    const isCardTarget =
+      reviewRec.targetType === 'card' ||
+      Boolean(reviewRec.cardId && workoutCards.some((c) => c.id === reviewRec.cardId));
+
+    if (isCardTarget) {
+      const targetCard = workoutCards.find(
+        (c) => c.id === (reviewRec.cardId || reviewRec.workoutId)
+      );
+      if (!targetCard) {
+        pushToast({
+          title: 'Workout card no longer exists',
+          description: 'Refresh recommendations to target a current saved workout card.',
+          variant: 'error',
+        });
+        setReviewRec(null);
+        return;
+      }
+
+      setApplyingRec(true);
+      try {
+        const updatedExercises = targetCard.exercises.map((ex, idx) => {
+          const matchesExercise =
+            ex.machineId === reviewRec.machineId ||
+            ex.exerciseName.toLowerCase() === reviewRec.exerciseName.toLowerCase() ||
+            idx === 0;
+          if (!matchesExercise) return ex;
+          const nextPins = ex.pins.map((p) =>
+            p.pinNumber === reviewRec.pinNumber
+              ? {
+                  ...p,
+                  enabled: true,
+                  weightKg: reviewRec.recommendedWeightKg,
+                  targetReps: reviewRec.recommendedReps,
+                }
+              : p
+          ) as typeof ex.pins;
+          return { ...ex, pins: nextPins };
+        });
+
+        await updateWorkoutCard({
+          ...targetCard,
+          exercises: updatedExercises,
+        });
+
+        pushToast({
+          title: 'Workout Card Pin Updated',
+          description: `${targetCard.name} (v${targetCard.version + 1}) Pin ${reviewRec.pinNumber} updated to ${formatWeight(reviewRec.recommendedWeightKg, settings.unit)} × ${reviewRec.recommendedReps} reps.`,
+          variant: 'success',
+        });
+        setReviewRec(null);
+      } catch (err) {
+        pushToast({
+          title: 'Failed to apply recommendation',
+          description: err instanceof Error ? err.message : 'Unable to update workout card.',
+          variant: 'error',
+        });
+      } finally {
+        setApplyingRec(false);
+      }
+      return;
+    }
+
     const targetWorkout = savedConfigs.find((w) => w.id === reviewRec.workoutId);
     if (!targetWorkout) {
       pushToast({
@@ -182,7 +247,7 @@ export default function AICoachPage() {
         actions={
           <StatusIndicator
             variant={isGeminiReady ? 'success' : 'warning'}
-            icon={isGeminiReady ? 'ready' : 'info'}
+            icon={isGeminiReady ? 'success' : 'info'}
             label={
               isGeminiReady
                 ? `Gemini Ready (${coachHealth?.model ?? 'gemini-4-hydrogen'})`
@@ -487,6 +552,7 @@ export default function AICoachPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <p className="font-semibold text-[var(--sg-text-primary)]">
+                            {rec.targetType === 'card' ? 'Card: ' : ''}
                             {rec.workoutName} · Pin {rec.pinNumber}
                           </p>
                           <p className="text-[11px] text-[var(--sg-text-secondary)]">
@@ -520,7 +586,9 @@ export default function AICoachPage() {
                         onClick={() => setReviewRec(rec)}
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        Review & Apply to Workout
+                        {rec.targetType === 'card'
+                          ? 'Review & Apply to Card'
+                          : 'Review & Apply to Workout'}
                       </Button>
                     </div>
                   );
@@ -557,7 +625,9 @@ export default function AICoachPage() {
               loading={applyingRec}
               onClick={() => void handleApplyRecommendation()}
             >
-              Confirm & Update Workout
+              {reviewRec?.targetType === 'card'
+                ? 'Confirm & Update Card'
+                : 'Confirm & Update Workout'}
             </Button>
           </>
         }
@@ -565,7 +635,7 @@ export default function AICoachPage() {
         {reviewRec && (
           <div className="space-y-3 text-sm text-[var(--sg-text-secondary)]">
             <p>
-              Workout:{' '}
+              {reviewRec.targetType === 'card' ? 'Workout Card:' : 'Workout:'}{' '}
               <strong className="text-[var(--sg-text-primary)]">{reviewRec.workoutName}</strong>{' '}
               (Pin {reviewRec.pinNumber} · {reviewRec.exerciseName})
             </p>

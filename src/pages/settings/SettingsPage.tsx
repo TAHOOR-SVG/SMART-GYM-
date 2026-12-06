@@ -319,7 +319,7 @@ export default function SettingsPage() {
 
             <label className="flex items-center justify-between gap-4 cursor-pointer min-h-[40px]">
               <span className="text-sm text-[var(--sg-text-primary)]">
-                Allow AI Coach to analyze completed sets (Stage 04)
+                Allow AI Coach to analyze completed sets and PRs
               </span>
               <input
                 type="checkbox"

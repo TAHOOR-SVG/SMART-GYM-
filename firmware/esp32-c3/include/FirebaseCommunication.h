@@ -9,12 +9,17 @@
 class FirebaseCommunicationModule {
 public:
   void begin(const String& serverBaseUrl, DeviceAuthenticationModule* auth);
+  void setServerBaseUrl(const String& serverBaseUrl);
+  String getServerBaseUrl() const;
+  bool isClockSynced() const;
+  bool syncClockFromServerDate();
   bool sendHeartbeat(
     const char* firmwareVersion,
     int32_t rssiDbm,
     bool actuatorVerified,
     bool eStopEngaged,
-    const String& safetyReason
+    const String& safetyReason,
+    bool* outServerSafetyLocked = nullptr
   );
   bool sendTelemetry(const String& telemetryJson);
   bool pollCommands(IncomingPinCommand& outCmd, bool& hasCommand);
@@ -27,11 +32,15 @@ public:
   );
   bool flushNextError(ErrorLoggerModule& logger);
 
+#if WOKWI_SIMULATION == 1
+  bool testReplayProtection(String& outResult);
+#endif
+
 private:
   String _baseUrl;
   DeviceAuthenticationModule* _auth = nullptr;
-  bool postSignedJson(const String& path, const String& jsonBody, String& outResponse);
-  bool getSigned(const String& path, String& outResponse);
+  bool postSignedJson(const String& path, const String& jsonBody, String& outResponse, int* outHttpCode = nullptr);
+  bool getSigned(const String& path, String& outResponse, int* outHttpCode = nullptr);
 };
 
 #endif

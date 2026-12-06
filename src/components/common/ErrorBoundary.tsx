@@ -1,10 +1,12 @@
 import React from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, RefreshCw } from 'lucide-react';
+import { isDynamicImportError } from '../../utils/lazyRoute';
 import { Button } from './Button';
 
 interface ErrorBoundaryState {
   hasError: boolean;
   errorMessage: string;
+  isChunkError: boolean;
 }
 
 export class ErrorBoundary extends React.Component<
@@ -13,13 +15,17 @@ export class ErrorBoundary extends React.Component<
 > {
   constructor(props: { children: React.ReactNode }) {
     super(props);
-    this.state = { hasError: false, errorMessage: '' };
+    this.state = { hasError: false, errorMessage: '', isChunkError: false };
   }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    const chunkError = isDynamicImportError(error);
     return {
       hasError: true,
-      errorMessage: error.message || 'An unexpected rendering error occurred.',
+      isChunkError: chunkError,
+      errorMessage: chunkError
+        ? 'A view module failed to load because the app updated or the connection briefly dropped. Reload the page to continue.'
+        : error.message || 'An unexpected rendering error occurred.',
     };
   }
 
@@ -31,17 +37,33 @@ export class ErrorBoundary extends React.Component<
             <div className="h-12 w-12 rounded-xl bg-red-950/60 border border-red-500/30 flex items-center justify-center mx-auto">
               <AlertTriangle className="h-6 w-6 text-red-400" aria-hidden="true" />
             </div>
-            <h1 className="text-xl font-semibold">SmartGym encountered a view error</h1>
+            <h1 className="text-xl font-semibold">
+              {this.state.isChunkError
+                ? 'App update or connection hiccup'
+                : 'SmartGym encountered a view error'}
+            </h1>
             <p className="text-sm text-[var(--sg-text-secondary)]">{this.state.errorMessage}</p>
-            <Button
-              variant="primary"
-              onClick={() => {
-                this.setState({ hasError: false, errorMessage: '' });
-                window.location.assign('/dashboard');
-              }}
-            >
-              Return to Dashboard
-            </Button>
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+              <Button
+                variant="primary"
+                onClick={() => {
+                  this.setState({ hasError: false, errorMessage: '', isChunkError: false });
+                  window.location.reload();
+                }}
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                Reload Page
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  this.setState({ hasError: false, errorMessage: '', isChunkError: false });
+                  window.location.assign('/dashboard');
+                }}
+              >
+                Return to Dashboard
+              </Button>
+            </div>
           </div>
         </div>
       );

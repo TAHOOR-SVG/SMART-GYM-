@@ -43,7 +43,7 @@ export function subscribeCoachMessages(
         return {
           id: data.messageId || d.id,
           sender: data.sender,
-          content: data.content,
+          content: typeof data.content === 'string' ? data.content : '',
           model: data.model ?? null,
           timestamp: formatMessageTime(data.createdAt),
         };
@@ -66,6 +66,15 @@ export async function saveCoachMessageToDb(params: {
   content: string;
   model?: string | null;
 }): Promise<string> {
+  if (!params.uid || typeof params.uid !== 'string') {
+    throw new Error('Cannot save AI Coach message without an authenticated user ID.');
+  }
+  const safeContent =
+    typeof params.content === 'string' ? params.content.trim().slice(0, 4000) : '';
+  if (!safeContent) {
+    throw new Error('Cannot save an empty AI Coach message.');
+  }
+
   const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   const path = `users/${params.uid}/coachMessages/${messageId}`;
   try {
@@ -73,7 +82,7 @@ export async function saveCoachMessageToDb(params: {
       messageId,
       uid: params.uid,
       sender: params.sender,
-      content: params.content.trim().slice(0, 4000),
+      content: safeContent,
       model: params.model ?? null,
       createdAt: serverTimestamp(),
     });

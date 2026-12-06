@@ -18,7 +18,7 @@ void CommandProcessorModule::rememberRequest(const String& requestId) {
 
 void CommandProcessorModule::processCommand(
   const IncomingPinCommand& cmd,
-  bool wifiConnected,
+  const WiFiManagerModule& wifi,
   const EmergencyStopModule& estop,
   const SensorManagerModule& sensors,
   const PositionControllerModule& position,
@@ -35,7 +35,7 @@ void CommandProcessorModule::processCommand(
   comms.sendCommandAck(cmd.commandId, "ACCEPTED", 0, 0.0f, "Command accepted for safety validation.");
 
   const SafetyCheckResult check = safety.evaluate(
-    wifiConnected,
+    wifi.isConnected(),
     estop,
     sensors,
     position,
@@ -64,6 +64,12 @@ void CommandProcessorModule::processCommand(
 
   const uint32_t started = millis();
   while ((millis() - started) < MOTOR_ACTUATION_MAX_MS) {
+    if (!wifi.isConnected()) {
+      motor.stopImmediately("Wi-Fi connection lost mid-actuation");
+      logger.log(LogSeverity::ERROR, "WIFI_DROP_ABORT", "CommandProcessor", "Wi-Fi lost during actuation.");
+      comms.sendCommandAck(cmd.commandId, "FAILED", 0, 0.0f, "Aborted due to Wi-Fi disconnect.");
+      return;
+    }
     if (estop.isEngaged()) {
       motor.stopImmediately("E-Stop triggered mid-actuation");
       comms.sendCommandAck(cmd.commandId, "FAILED", 0, 0.0f, "Aborted by Emergency Stop.");

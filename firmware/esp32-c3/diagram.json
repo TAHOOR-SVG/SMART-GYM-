@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "author": "SmartGym",
+  "editor": "wokwi",
+  "parts": [
+    {
+      "type": "board-esp32-c3-devkitm-1",
+      "id": "esp",
+      "top": 0,
+      "left": 0,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-mpu6050",
+      "id": "sim_imu",
+      "top": -130,
+      "left": 180,
+      "attrs": {}
+    },
+    {
+      "type": "wokwi-potentiometer",
+      "id": "sim_tof_pot",
+      "top": -130,
+      "left": -150,
+      "attrs": {
+        "label": "Simulated ToF Lift (0=Rest)"
+      }
+    },
+    {
+      "type": "wokwi-pushbutton",
+      "id": "sim_estop_btn",
+      "top": 120,
+      "left": -160,
+      "attrs": {
+        "color": "red",
+        "label": "Virtual E-STOP"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sim_safety_led",
+      "top": 110,
+      "left": 210,
+      "attrs": {
+        "color": "red",
+        "label": "SAFETY LOCK"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_safety",
+      "top": 175,
+      "left": 215,
+      "attrs": {
+        "value": "220"
+      }
+    },
+    {
+      "type": "wokwi-led",
+      "id": "sim_link_led",
+      "top": 30,
+      "left": 210,
+      "attrs": {
+        "color": "green",
+        "label": "CLOUD LINK"
+      }
+    },
+    {
+      "type": "wokwi-resistor",
+      "id": "r_link",
+      "top": 80,
+      "left": 215,
+      "attrs": {
+        "value": "220"
+      }
+    }
+  ],
+  "connections": [
+    ["esp:TX", "$serialMonitor:RX", "", []],
+    ["esp:RX", "$serialMonitor:TX", "", []],
+    ["sim_imu:VCC", "esp:3V3.1", "red", ["v0"]],
+    ["sim_imu:GND", "esp:GND.1", "black", ["v0"]],
+    ["sim_imu:SDA", "esp:4", "green", ["v0"]],
+    ["sim_imu:SCL", "esp:5", "blue", ["v0"]],
+    ["sim_tof_pot:VCC", "esp:3V3.1", "red", ["v0"]],
+    ["sim_tof_pot:GND", "esp:GND.2", "black", ["v0"]],
+    ["sim_tof_pot:SIG", "esp:0", "purple", ["v0"]],
+    ["sim_estop_btn:1.l", "esp:6", "orange", ["v0"]],
+    ["sim_estop_btn:2.l", "esp:GND.3", "black", ["v0"]],
+    ["esp:7", "r_safety:1", "red", ["v0"]],
+    ["r_safety:2", "sim_safety_led:A", "red", ["v0"]],
+    ["sim_safety_led:C", "esp:GND.4", "black", ["v0"]],
+    ["esp:3", "r_link:1", "green", ["v0"]],
+    ["r_link:2", "sim_link_led:A", "green", ["v0"]],
+    ["sim_link_led:C", "esp:GND.5", "black", ["v0"]]
+  ],
+  "dependencies": {}
+}

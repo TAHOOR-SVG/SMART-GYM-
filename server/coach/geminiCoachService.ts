@@ -1,10 +1,12 @@
-import { GoogleGenAI, Type, type Schema } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type, type Schema } from '@google/genai';
 import {
   formatCoachPromptContext,
   type SanitizedCoachContext,
 } from './contextBuilder.ts';
 
-const GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_PRIMARY_MODEL = 'gemini-4-hydrogen';
+const GEMINI_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const GEMINI_MODEL = GEMINI_PRIMARY_MODEL;
 
 export class CoachServiceError extends Error {
   readonly statusCode: number;
@@ -41,7 +43,9 @@ export interface WorkoutAnalysisResult {
 
 export interface ProgressionRecommendationItem {
   id: string;
+  targetType?: 'workout' | 'card';
   workoutId: string;
+  cardId?: string | null;
   workoutName: string;
   exerciseName: string;
   machineId: string;
@@ -105,6 +109,7 @@ function createGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: 38_000,
       headers: {
         'User-Agent': 'aistudio-build',
       },
@@ -112,14 +117,51 @@ function createGeminiClient(): GoogleGenAI {
   });
 }
 
-async function runWithTimeoutAndRetry<T>(operation: () => Promise<T>): Promise<T> {
-  const maxAttempts = 2;
+function getThinkingConfigForModel(model: string): { thinkingLevel: ThinkingLevel } | undefined {
+  return model === GEMINI_PRIMARY_MODEL ? { thinkingLevel: ThinkingLevel.LOW } : undefined;
+}
+
+let primaryDegradedUntilMs = 0;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function runWithTimeoutAndRetry<T>(
+  operation: (params: {
+    model: string;
+    thinkingConfig?: { thinkingLevel: ThinkingLevel };
+    abortSignal: AbortSignal;
+  }) => Promise<T>
+): Promise<{ result: T; model: string }> {
+  const now = Date.now();
+  const attempts: Array<{ model: string; timeoutMs: number; delayBeforeMs: number }> =
+    now < primaryDegradedUntilMs
+      ? [
+          { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 0 },
+          { model: GEMINI_PRIMARY_MODEL, timeoutMs: 12_000, delayBeforeMs: 500 },
+          { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 1_200 },
+        ]
+      : [
+          { model: GEMINI_PRIMARY_MODEL, timeoutMs: 9_000, delayBeforeMs: 0 },
+          { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 300 },
+          { model: GEMINI_FALLBACK_MODEL, timeoutMs: 22_000, delayBeforeMs: 1_500 },
+        ];
   let lastError: unknown = null;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  for (let i = 0; i < attempts.length; i += 1) {
+    const { model, timeoutMs, delayBeforeMs } = attempts[i];
+    if (delayBeforeMs > 0) {
+      await sleepMs(delayBeforeMs);
+    }
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
     try {
       const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
+        timer = setTimeout(() => {
+          controller.abort();
           reject(
             new CoachServiceError(
               504,
@@ -127,21 +169,41 @@ async function runWithTimeoutAndRetry<T>(operation: () => Promise<T>): Promise<T
               'Gemini AI Coach took too long to respond. Please retry.'
             )
           );
-        }, 25_000);
+        }, timeoutMs);
       });
-      return await Promise.race([operation(), timeoutPromise]);
+      const result = await Promise.race([
+        operation({
+          model,
+          thinkingConfig: getThinkingConfigForModel(model),
+          abortSignal: controller.signal,
+        }),
+        timeoutPromise,
+      ]);
+      if (model === GEMINI_PRIMARY_MODEL) {
+        primaryDegradedUntilMs = 0;
+      }
+      return { result, model };
     } catch (err) {
       lastError = err;
-      if (err instanceof CoachServiceError && err.statusCode === 504) {
-        throw err;
-      }
+      const elapsedMs = Date.now() - startedAt;
       const msg = err instanceof Error ? err.message : String(err);
-      const isTransient = /503|502|500|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
-      if (attempt < maxAttempts && isTransient) {
-        await new Promise((r) => setTimeout(r, 600));
+      console.error(
+        `[GeminiCoach] Attempt ${i + 1} (${model}) failed after ${elapsedMs}ms: ${msg}`
+      );
+      const isTimeoutOrTransient =
+        (err instanceof CoachServiceError && err.statusCode === 504) ||
+        /504|DEADLINE_EXCEEDED|503|UNAVAILABLE|502|500|429|RESOURCE_EXHAUSTED|ECONNRESET|ETIMEDOUT|ABORT_ERR|aborted|fetch failed/i.test(
+          msg
+        );
+      if (model === GEMINI_PRIMARY_MODEL && isTimeoutOrTransient) {
+        primaryDegradedUntilMs = Date.now() + 120_000;
+      }
+      if (i < attempts.length - 1 && isTimeoutOrTransient) {
         continue;
       }
       break;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -150,7 +212,21 @@ async function runWithTimeoutAndRetry<T>(operation: () => Promise<T>): Promise<T
   }
   const message =
     lastError instanceof Error ? lastError.message : 'Gemini request failed unexpectedly.';
-  if (/quota|rate|429/i.test(message)) {
+  if (/504|DEADLINE_EXCEEDED/i.test(message)) {
+    throw new CoachServiceError(
+      504,
+      'GEMINI_TIMEOUT',
+      'Gemini AI Coach took too long to respond. Please retry.'
+    );
+  }
+  if (/503|UNAVAILABLE|high demand/i.test(message)) {
+    throw new CoachServiceError(
+      503,
+      'GEMINI_UNAVAILABLE',
+      'Gemini AI is currently experiencing high demand. Please retry in a moment.'
+    );
+  }
+  if (/\b429\b|RESOURCE_EXHAUSTED|rate[- ]?limit|quota/i.test(message)) {
     throw new CoachServiceError(
       429,
       'GEMINI_QUOTA_EXCEEDED',
@@ -167,7 +243,7 @@ STRICT RULES:
 2. Distinguish between manually logged sessions and ESP32-C3 hardware-verified sessions if relevant.
 3. Recommend progressive overload conservatively (small weight increments matching the machine's 2.5 kg or 5 kg steps, or +1 to +2 reps when rep targets are hit cleanly).
 4. Safety first: Never advise lifting through sharp joint pain, skipping warm-ups on heavy pins, or bypassing machine safety limits. Always keep a practical training safety mindset.
-5. Keep responses concise, punchy, structured, and easy to read on mobile.`;
+5. Keep responses concise (under 180 words for chat), punchy, structured, and easy to read on mobile.`;
 
 export async function generateCoachChatReply(params: {
   message: string;
@@ -186,22 +262,23 @@ export async function generateCoachChatReply(params: {
 
   const promptText = `ATHLETE FITNESS CONTEXT (read-only verified snapshot):\n${contextBlock}\n\nATHLETE MESSAGE:\n${params.message.trim()}`;
 
-  const response = await runWithTimeoutAndRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [
-        ...boundedHistory,
-        {
-          role: 'user',
-          parts: [{ text: promptText }],
+  const { result: response, model: usedModel } = await runWithTimeoutAndRetry(
+    ({ model, thinkingConfig, abortSignal }) =>
+      ai.models.generateContent({
+        model,
+        contents: [
+          ...boundedHistory,
+          {
+            role: 'user',
+            parts: [{ text: promptText }],
+          },
+        ],
+        config: {
+          abortSignal,
+          systemInstruction: COACH_SYSTEM_INSTRUCTION,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
         },
-      ],
-      config: {
-        systemInstruction: COACH_SYSTEM_INSTRUCTION,
-        temperature: 0.7,
-        maxOutputTokens: 700,
-      },
-    })
+      })
   );
 
   const reply = response.text?.trim();
@@ -215,7 +292,7 @@ export async function generateCoachChatReply(params: {
 
   return {
     reply,
-    model: GEMINI_MODEL,
+    model: usedModel,
     safetyDisclaimer:
       'Training guidance only — not medical advice. Stop immediately if you feel sharp pain or mechanical resistance faults.',
   };
@@ -273,26 +350,28 @@ export async function generateWorkoutAnalysis(
   const ai = createGeminiClient();
   const contextBlock = formatCoachPromptContext(context);
 
-  const response = await runWithTimeoutAndRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `Analyze this SmartGym athlete's consistency, progressive overload trend, stagnation alerts, muscle-group balance, and four-pin rest/load setups.\n\nATHLETE FITNESS CONTEXT:\n${contextBlock}\n\nIf there is insufficient history (< 2 sessions), set progressionTrend to "insufficient_data", consistencyScore proportionally low, and give concrete next steps without fabricating past lifts.`,
-            },
-          ],
+  const { result: response } = await runWithTimeoutAndRetry(
+    ({ model, thinkingConfig, abortSignal }) =>
+      ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Analyze this SmartGym athlete's consistency, progressive overload trend, stagnation alerts, muscle-group balance, and four-pin rest/load setups.\n\nATHLETE FITNESS CONTEXT:\n${contextBlock}\n\nIf there is insufficient history (< 2 sessions), set progressionTrend to "insufficient_data", consistencyScore proportionally low, and give concrete next steps without fabricating past lifts.`,
+              },
+            ],
+          },
+        ],
+        config: {
+          abortSignal,
+          systemInstruction: COACH_SYSTEM_INSTRUCTION,
+          responseMimeType: 'application/json',
+          responseSchema: ANALYSIS_SCHEMA,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
         },
-      ],
-      config: {
-        systemInstruction: COACH_SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        responseSchema: ANALYSIS_SCHEMA,
-        temperature: 0.4,
-      },
-    })
+      })
   );
 
   const raw = response.text?.trim();
@@ -332,7 +411,9 @@ const RECOMMENDATIONS_SCHEMA: Schema = {
       items: {
         type: Type.OBJECT,
         properties: {
+          targetType: { type: Type.STRING, enum: ['workout', 'card'] },
           workoutId: { type: Type.STRING },
+          cardId: { type: Type.STRING },
           workoutName: { type: Type.STRING },
           exerciseName: { type: Type.STRING },
           machineId: { type: Type.STRING },
@@ -346,6 +427,7 @@ const RECOMMENDATIONS_SCHEMA: Schema = {
           safetyNote: { type: Type.STRING },
         },
         required: [
+          'targetType',
           'workoutId',
           'workoutName',
           'exerciseName',
@@ -398,39 +480,43 @@ export async function generateProgressionRecommendations(
     };
   }
 
-  if (context.savedWorkouts.length === 0) {
+  const activeCards = context.savedCards.filter((c) => c.status !== 'archived');
+
+  if (context.savedWorkouts.length === 0 && activeCards.length === 0) {
     return {
       overview:
-        'Save at least one four-pin workout routine first so the coach has real pin weights and rep targets to optimize.',
+        'Create a Workout Card or save a four-pin workout routine first so the coach has real pin weights and rep targets to optimize.',
       recommendations: [],
       safetyDisclaimer:
-        'All pin recommendations require explicit user review before saving to a workout.',
+        'All pin recommendations require explicit user review before saving to a workout card or routine.',
     };
   }
 
   const ai = createGeminiClient();
   const contextBlock = formatCoachPromptContext(context);
 
-  const response = await runWithTimeoutAndRetry(() =>
-    ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `Propose up to 4 conservative, machine-safe progressive overload adjustments strictly referencing the Saved 4-Pin Workouts (exact workoutId, machineId, pinNumber 1-4) from the context below.\n\nRULES:\n- Keep weight jumps small (one stack increment: 2.5 kg or 5 kg) or +1 to +2 reps.\n- Only reference workoutIds that exist in Saved 4-Pin Workouts.\n- Never recommend jumping more than 5 kg on a single pin.\n\nATHLETE FITNESS CONTEXT:\n${contextBlock}`,
-            },
-          ],
+  const { result: response } = await runWithTimeoutAndRetry(
+    ({ model, thinkingConfig, abortSignal }) =>
+      ai.models.generateContent({
+        model,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Propose up to 4 conservative, machine-safe progressive overload adjustments referencing Saved My Workout Cards (targetType="card", cardId=exact cardId, workoutId=same cardId) or Saved 4-Pin Workouts (targetType="workout", workoutId=exact workoutId) from the context below.\n\nRULES:\n- Prefer targeting Saved My Workout Cards when active cards exist, using exact cardId.\n- Keep weight jumps small (one stack increment: 2.5 kg or 5 kg) or +1 to +2 reps.\n- Never recommend jumping more than 5 kg on a single pin.\n- Never fabricate targets that are not in Saved My Workout Cards or Saved 4-Pin Workouts.\n\nATHLETE FITNESS CONTEXT:\n${contextBlock}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          abortSignal,
+          systemInstruction: COACH_SYSTEM_INSTRUCTION,
+          responseMimeType: 'application/json',
+          responseSchema: RECOMMENDATIONS_SCHEMA,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
         },
-      ],
-      config: {
-        systemInstruction: COACH_SYSTEM_INSTRUCTION,
-        responseMimeType: 'application/json',
-        responseSchema: RECOMMENDATIONS_SCHEMA,
-        temperature: 0.35,
-      },
-    })
+      })
   );
 
   const raw = response.text?.trim();
@@ -460,12 +546,30 @@ export async function generateProgressionRecommendations(
   }
 
   const validWorkoutIds = new Set(context.savedWorkouts.map((w) => w.workoutId));
+  const validCardIds = new Set(activeCards.map((c) => c.cardId));
+
   const sanitizedRecommendations: ProgressionRecommendationItem[] = (
     parsed.recommendations ?? []
   )
-    .filter((rec) => validWorkoutIds.has(rec.workoutId))
+    .filter((rec) => {
+      if (rec.targetType === 'card' || (rec.cardId && validCardIds.has(rec.cardId))) {
+        const candidateCardId = rec.cardId || rec.workoutId;
+        return Boolean(candidateCardId && validCardIds.has(candidateCardId));
+      }
+      return validWorkoutIds.has(rec.workoutId);
+    })
     .slice(0, 4)
     .map((rec, idx) => {
+      const candidateCardId = rec.cardId && validCardIds.has(rec.cardId)
+        ? rec.cardId
+        : validCardIds.has(rec.workoutId)
+          ? rec.workoutId
+          : null;
+      const resolvedType: 'card' | 'workout' =
+        candidateCardId && (rec.targetType === 'card' || !validWorkoutIds.has(rec.workoutId))
+          ? 'card'
+          : 'workout';
+      const targetId = resolvedType === 'card' ? (candidateCardId as string) : rec.workoutId;
       const pinNum = Math.min(4, Math.max(1, Math.round(rec.pinNumber))) as 1 | 2 | 3 | 4;
       const safeCurrentKg = snapToMachineBounds(rec.machineId, Number(rec.currentWeightKg) || 10);
       const boundedMaxJump = safeCurrentKg + 5;
@@ -475,8 +579,10 @@ export async function generateProgressionRecommendations(
         Math.min(boundedMaxJump, rawRecommendedKg)
       );
       return {
-        id: `rec-${idx + 1}-${rec.workoutId}-p${pinNum}`,
-        workoutId: rec.workoutId,
+        id: `rec-${idx + 1}-${targetId}-p${pinNum}`,
+        targetType: resolvedType,
+        workoutId: targetId,
+        cardId: resolvedType === 'card' ? targetId : null,
         workoutName: String(rec.workoutName).slice(0, 60),
         exerciseName: String(rec.exerciseName).slice(0, 80),
         machineId: rec.machineId,

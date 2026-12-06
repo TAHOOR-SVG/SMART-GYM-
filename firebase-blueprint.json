@@ -197,6 +197,79 @@
       },
       "required": ["planId", "uid", "planName", "splitType", "description", "isActive", "days", "createdAt", "updatedAt"]
     },
+    "WorkoutCard": {
+      "title": "WorkoutCard",
+      "description": "User-saved digital workout card containing ordered exercises, four-pin targets, rest timers, notes, favorite flag, and version metadata.",
+      "type": "object",
+      "properties": {
+        "cardId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Back", "Chest", "Shoulders", "Biceps", "Triceps", "Legs", "Core", "Full Body", "Push", "Pull", "Upper", "Lower", "Custom"]
+        },
+        "exercises": {
+          "type": "array",
+          "description": "Ordered exercises with rest intervals, optional notes, and four selector-pin configs."
+        },
+        "estimatedDurationMinutes": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "draft", "archived"]
+        },
+        "isFavorite": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "lastPerformedAt": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "cardId",
+        "uid",
+        "name",
+        "description",
+        "category",
+        "exercises",
+        "estimatedDurationMinutes",
+        "status",
+        "isFavorite",
+        "version",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "WorkoutSession": {
       "title": "WorkoutSession",
       "description": "Active, paused, completed, or cancelled workout execution state.",
@@ -222,6 +295,10 @@
         },
         "planId": { "type": "string" },
         "planDayId": { "type": "string" },
+        "sourceCardId": { "type": "string" },
+        "sourceCardVersion": { "type": "integer" },
+        "sourceCardName": { "type": "string" },
+        "configSnapshot": { "type": "object" },
         "startedAt": { "type": "string" },
         "pausedAt": { "type": "string" },
         "completedAt": { "type": "string", "format": "date-time" },
@@ -231,6 +308,7 @@
         "exercises": { "type": "array" },
         "totalPlannedSets": { "type": "integer" },
         "completedSetsCount": { "type": "integer" },
+        "skippedSetsCount": { "type": "integer" },
         "totalReps": { "type": "integer" },
         "totalVolumeKg": { "type": "number" },
         "maxWeightKg": { "type": "number" },
@@ -272,6 +350,9 @@
         },
         "sessionId": { "type": "string" },
         "workoutId": { "type": "string" },
+        "sourceCardId": { "type": "string" },
+        "sourceCardVersion": { "type": "integer" },
+        "sourceCardName": { "type": "string" },
         "uid": {
           "type": "string",
           "minLength": 1,
@@ -302,6 +383,7 @@
         },
         "durationSeconds": { "type": "integer" },
         "completedSetsCount": { "type": "integer" },
+        "skippedSetsCount": { "type": "integer" },
         "totalReps": { "type": "integer" },
         "totalVolumeKg": { "type": "number" },
         "maxWeightKg": { "type": "number" },
@@ -425,6 +507,10 @@
     "/users/{userId}/workouts/{workoutId}": {
       "schema": { "$ref": "#/entities/WorkoutConfig" },
       "description": "User-saved single- or multi-exercise four-pin workout configurations."
+    },
+    "/users/{userId}/workoutCards/{cardId}": {
+      "schema": { "$ref": "#/entities/WorkoutCard" },
+      "description": "User-saved digital workout cards with ordered exercises, notes, favorites, archive status, and versioning."
     },
     "/users/{userId}/workoutPlans/{planId}": {
       "schema": { "$ref": "#/entities/WorkoutPlan" },

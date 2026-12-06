@@ -38,7 +38,7 @@ import { formatWeight } from '../../utils/workoutValidation';
 
 function getStatusBadgeProps(device: HardwareDeviceSnapshot | null): {
   variant: 'success' | 'warning' | 'danger' | 'neutral';
-  icon: 'ready' | 'offline' | 'info';
+  icon: 'success' | 'offline' | 'info';
   label: string;
 } {
   if (!device) {
@@ -48,7 +48,7 @@ function getStatusBadgeProps(device: HardwareDeviceSnapshot | null): {
     case 'ONLINE':
       return {
         variant: device.actuatorVerified ? 'success' : 'warning',
-        icon: 'ready',
+        icon: 'success',
         label: device.actuatorVerified ? 'ONLINE · VERIFIED' : 'ONLINE · TELEMETRY ONLY',
       };
     case 'CONNECTING':
@@ -257,6 +257,17 @@ export default function MachineControlPage() {
       pushToast({
         title: 'No ESP32-C3 Paired',
         description: 'Pair and connect a physical ESP32-C3 controller before sending pin commands.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    if (!activeDevice.safety.safeToActuate) {
+      pushToast({
+        title: `Pin ${pinNumber} Blocked by Safety Interlock`,
+        description:
+          activeDevice.safety.blockingReasons[0] ??
+          'Hardware safety gates are not satisfied. No physical pin movement occurred.',
         variant: 'warning',
       });
       return;

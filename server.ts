@@ -1,7 +1,10 @@
 import 'dotenv/config';
+import dns from 'node:dns';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'node:path';
 import { z } from 'zod';
+
+dns.setDefaultResultOrder('ipv4first');
 import {
   requireFirebaseAuth,
   verifyFirebaseIdToken,
@@ -123,10 +126,11 @@ const espErrorSchema = z.object({
 });
 
 async function loadVerifiedUserCoachContext(uid: string, idToken: string) {
-  const [profile, preferences, workouts, plans, history, records] = await Promise.all([
+  const [profile, preferences, workouts, cards, plans, history, records] = await Promise.all([
     getFirestoreDocAsUser(`users/${uid}`, idToken).catch(() => null),
     getFirestoreDocAsUser(`users/${uid}/settings/preferences`, idToken).catch(() => null),
     listFirestoreCollectionAsUser(`users/${uid}/workouts`, idToken, 30).catch(() => []),
+    listFirestoreCollectionAsUser(`users/${uid}/workoutCards`, idToken, 50).catch(() => []),
     listFirestoreCollectionAsUser(`users/${uid}/workoutPlans`, idToken, 10).catch(() => []),
     listFirestoreCollectionAsUser(`users/${uid}/workoutHistory`, idToken, 30).catch(() => []),
     listFirestoreCollectionAsUser(`users/${uid}/personalRecords`, idToken, 30).catch(() => []),
@@ -136,6 +140,7 @@ async function loadVerifiedUserCoachContext(uid: string, idToken: string) {
     profile,
     preferences,
     workouts,
+    cards,
     plans,
     history,
     records,
@@ -146,6 +151,7 @@ function authenticateEsp32Middleware(req: RawBodyRequest, res: Response, next: N
   const deviceId = String(req.headers['x-device-id'] ?? '').trim();
   const timestamp = String(req.headers['x-device-timestamp'] ?? '').trim();
   const signature = String(req.headers['x-device-signature'] ?? '').trim();
+  const nonce = String(req.headers['x-device-nonce'] ?? '').trim();
 
   if (!deviceId || !timestamp || !signature) {
     res.status(401).json({
@@ -161,6 +167,7 @@ function authenticateEsp32Middleware(req: RawBodyRequest, res: Response, next: N
       timestamp,
       signature,
       rawBody: req.rawBody ?? '',
+      nonce: nonce || undefined,
     });
     (req as RawBodyRequest & { espDevice?: typeof dev }).espDevice = dev;
     next();
@@ -382,6 +389,7 @@ export async function createSmartGymServer() {
     requireFirebaseAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
+        await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
         await hardwareRegistry.unpairDevice({
           deviceId: String(req.params.deviceId),
           ownerUid: req.auth!.uid,
@@ -398,8 +406,9 @@ export async function createSmartGymServer() {
   app.post(
     '/api/devices/:deviceId/connect',
     requireFirebaseAuth,
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
+        await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
         const device = hardwareRegistry.markDeviceConnecting(
           String(req.params.deviceId),
           req.auth!.uid
@@ -415,8 +424,9 @@ export async function createSmartGymServer() {
   app.post(
     '/api/devices/:deviceId/disconnect',
     requireFirebaseAuth,
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
+        await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
         const device = hardwareRegistry.disconnectDeviceByUser(
           String(req.params.deviceId),
           req.auth!.uid
@@ -432,8 +442,9 @@ export async function createSmartGymServer() {
   app.post(
     '/api/devices/:deviceId/estop',
     requireFirebaseAuth,
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       try {
+        await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
         const reason =
           typeof req.body?.reason === 'string' ? req.body.reason : 'User-triggered safety lock';
         const device = hardwareRegistry.triggerSoftwareEmergencyStop(
@@ -452,7 +463,7 @@ export async function createSmartGymServer() {
   app.post(
     '/api/devices/:deviceId/commands',
     requireFirebaseAuth,
-    (req: AuthenticatedRequest, res: Response) => {
+    async (req: AuthenticatedRequest, res: Response) => {
       const parsed = pinCommandSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
@@ -462,6 +473,7 @@ export async function createSmartGymServer() {
       }
 
       try {
+        await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
         const result = hardwareRegistry.enqueuePinCommand({
           deviceId: String(req.params.deviceId),
           ownerUid: req.auth!.uid,
@@ -552,7 +564,7 @@ export async function createSmartGymServer() {
   });
 
   // Return clean 404 JSON for unknown /api/* routes
-  app.all('/api/*splat', (_req: Request, res: Response) => {
+  app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'API endpoint not found.', code: 'NOT_FOUND' });
   });
 
@@ -573,7 +585,7 @@ export async function createSmartGymServer() {
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('/*splat', (_req: Request, res: Response) => {
+    app.get('*', (_req: Request, res: Response) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

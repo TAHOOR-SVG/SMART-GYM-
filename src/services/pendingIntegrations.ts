@@ -13,17 +13,17 @@ export const PENDING_INTEGRATIONS: Record<
   hardware: {
     id: 'hardware',
     name: 'ESP32-C3 Machine Controller',
-    stage: 'Stage 03',
-    statusLabel: 'Device Disconnected · Hardware Pending',
+    stage: 'Hardware Link',
+    statusLabel: 'ESP32-C3 Safety Guard Active',
     description:
-      'Physical selector-pin actuation, live rep counting, and motor acknowledgements require an active ESP32-C3 hardware link.',
+      'Physical selector-pin actuation requires a paired, online ESP32-C3 controller passing all 8 safety interlocks. Visit Machine Control to pair a unit.',
   },
   ai_coach: {
     id: 'ai_coach',
     name: 'Gemini AI Fitness Coach',
-    stage: 'Stage 03',
-    statusLabel: 'AI Connectivity Pending',
+    stage: 'Server-Side API',
+    statusLabel: 'Gemini AI Coach Service',
     description:
-      'Conversational coaching responses and automated progression analysis will connect to Gemini server-side endpoints in Stage 03.',
+      'Conversational coaching and progression analysis require server-side GEMINI_API_KEY configuration and authenticated workout context.',
   },
 };

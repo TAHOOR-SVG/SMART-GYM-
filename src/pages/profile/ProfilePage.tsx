@@ -322,7 +322,7 @@ export default function ProfilePage() {
                     className="mt-0.5 h-4 w-4 rounded border-[var(--sg-border)] bg-[var(--sg-bg-secondary)] accent-[#E63946]"
                   />
                   <span className="text-sm text-[var(--sg-text-primary)]">
-                    Opt in to future AI Coach automatic weight progression proposals (Stage 04)
+                    Opt in to AI Coach reviewable weight progression proposals
                   </span>
                 </label>
               </div>
@@ -363,7 +363,7 @@ export default function ProfilePage() {
               What features are currently active vs. upcoming?
             </h3>
             <p className="mt-1">
-              Firebase Authentication and Cloud Firestore persistence for your profile, workout configurations, plans, sessions, and history are active. ESP32-C3 BLE/Wi-Fi machine control and Gemini AI coaching are scheduled for Stage 04.
+              Firebase Authentication and Cloud Firestore persistence for your profile, workout configurations, plans, sessions, and history are active alongside ESP32-C3 hardware pairing/safety telemetry and the Gemini AI Fitness Coach. Physical motor energization remains hardware-interlocked until bench-verified.
             </p>
           </div>
         </div>

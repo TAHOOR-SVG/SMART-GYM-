@@ -64,7 +64,24 @@ export interface FirestoreWorkoutExerciseItem {
   machineName: string;
   targetMuscleGroup: MuscleCategory;
   restSeconds: number;
+  notes?: string;
   pins: [FirestorePinItem, FirestorePinItem, FirestorePinItem, FirestorePinItem];
+}
+
+export interface FirestoreWorkoutCardDoc {
+  cardId: string;
+  uid: string;
+  name: string;
+  description: string;
+  category: WorkoutCategory;
+  exercises: FirestoreWorkoutExerciseItem[];
+  estimatedDurationMinutes: number;
+  status: 'active' | 'draft' | 'archived';
+  isFavorite: boolean;
+  version: number;
+  lastPerformedAt: string | null;
+  createdAt: Timestamp;
+  updatedAt: Timestamp;
 }
 
 export interface FirestoreWorkoutDoc {
@@ -113,6 +130,8 @@ export interface FirestoreRecordedSetEntry {
   actualWeightKg: number | null;
   actualReps: number | null;
   completed: boolean;
+  skipped?: boolean;
+  skippedAt?: string | null;
   completedAt: string | null;
   executionMode: ExecutionMode;
 }
@@ -125,7 +144,19 @@ export interface FirestoreSessionExerciseProgress {
   machineName: string;
   targetMuscleGroup: MuscleCategory;
   restSeconds: number;
+  notes?: string;
   sets: FirestoreRecordedSetEntry[];
+}
+
+export interface FirestoreSessionCardSnapshot {
+  cardId: string;
+  version: number;
+  name: string;
+  description: string;
+  category: WorkoutCategory;
+  estimatedDurationMinutes: number;
+  exercises: FirestoreWorkoutExerciseItem[];
+  capturedAt: string;
 }
 
 export interface FirestoreWorkoutSessionDoc {
@@ -138,6 +169,10 @@ export interface FirestoreWorkoutSessionDoc {
   executionMode: ExecutionMode;
   planId: string | null;
   planDayId: string | null;
+  sourceCardId?: string | null;
+  sourceCardVersion?: number | null;
+  sourceCardName?: string | null;
+  configSnapshot?: FirestoreSessionCardSnapshot | null;
   startedAt: string;
   pausedAt: string | null;
   completedAt: Timestamp | null;
@@ -147,6 +182,7 @@ export interface FirestoreWorkoutSessionDoc {
   exercises: FirestoreSessionExerciseProgress[];
   totalPlannedSets: number;
   completedSetsCount: number;
+  skippedSetsCount?: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
@@ -161,6 +197,8 @@ export interface FirestoreHistoryExerciseSummary {
   machineName: string;
   category: MuscleCategory;
   completedSets: number;
+  skippedSets?: number;
+  incompleteSets?: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
@@ -171,6 +209,9 @@ export interface FirestoreWorkoutHistoryDoc {
   historyId: string;
   sessionId?: string;
   workoutId?: string;
+  sourceCardId?: string | null;
+  sourceCardVersion?: number | null;
+  sourceCardName?: string | null;
   uid: string;
   workoutName: string;
   machineId: string;
@@ -179,6 +220,7 @@ export interface FirestoreWorkoutHistoryDoc {
   executionMode?: ExecutionMode;
   durationSeconds: number;
   completedSetsCount?: number;
+  skippedSetsCount?: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;

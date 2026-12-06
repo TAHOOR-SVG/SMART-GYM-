@@ -23,15 +23,54 @@ export interface CoachWorkoutSnapshot {
   }>;
 }
 
+export interface CoachCardSnapshot {
+  cardId: string;
+  name: string;
+  category: string;
+  status: 'active' | 'draft' | 'archived';
+  version: number;
+  isFavorite: boolean;
+  estimatedDurationMinutes: number;
+  lastPerformedAt: string | null;
+  exercises: Array<{
+    id: string;
+    exerciseId: string;
+    exerciseName: string;
+    machineId: string;
+    machineName: string;
+    targetMuscleGroup: string;
+    restSeconds: number;
+    notes?: string;
+    pins: CoachPinSnapshot[];
+  }>;
+}
+
+export interface CoachCardPerformanceSummary {
+  cardId: string;
+  cardName: string;
+  sessionsCount: number;
+  completedSetsTotal: number;
+  skippedSetsTotal: number;
+  actualTotalReps: number;
+  actualTotalVolumeKg: number;
+  latestMaxWeightKg: number;
+  latestCompletedAt: string;
+  progressionDeltaKg: number | null;
+}
+
 export interface CoachHistorySnapshot {
   historyId: string;
   workoutName: string;
+  sourceCardId: string | null;
+  sourceCardVersion: number | null;
+  sourceCardName: string | null;
   machineId: string;
   machineName: string;
   category: string;
   executionMode: 'manual' | 'hardware';
   durationSeconds: number;
   completedSetsCount: number;
+  skippedSetsCount: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
@@ -68,6 +107,8 @@ export interface SanitizedCoachContext {
     totalDaysCount: number;
   } | null;
   savedWorkouts: CoachWorkoutSnapshot[];
+  savedCards: CoachCardSnapshot[];
+  cardPerformanceSummaries: CoachCardPerformanceSummary[];
   recentHistory: CoachHistorySnapshot[];
   personalRecords: CoachRecordSnapshot[];
   metrics: {
@@ -128,6 +169,7 @@ export function buildCoachFitnessContext(raw: {
   profile: Record<string, unknown> | null;
   preferences: Record<string, unknown> | null;
   workouts: Array<Record<string, unknown>>;
+  cards?: Array<Record<string, unknown>>;
   plans: Array<Record<string, unknown>>;
   history: Array<Record<string, unknown>>;
   records: Array<Record<string, unknown>>;
@@ -238,6 +280,8 @@ export function buildCoachFitnessContext(raw: {
       shareProgressWithCoach: false,
       activePlan: null,
       savedWorkouts: [],
+      savedCards: [],
+      cardPerformanceSummaries: [],
       recentHistory: [],
       personalRecords: [],
       metrics: {
@@ -253,10 +297,71 @@ export function buildCoachFitnessContext(raw: {
     };
   }
 
+  const mapPinsShared = (pinsArr: Array<Record<string, unknown>>): CoachPinSnapshot[] =>
+    pinsArr.slice(0, 4).map((p, idx) => ({
+      pinNumber: ([1, 2, 3, 4][idx] as 1 | 2 | 3 | 4) ?? 1,
+      enabled: Boolean(p.enabled),
+      weightKg: Number(p.weight ?? p.weightKg ?? 10) || 10,
+      targetReps: Number(p.repetitions ?? p.targetReps ?? 8) || 8,
+    }));
+
+  const savedCards: CoachCardSnapshot[] = (raw.cards ?? [])
+    .slice(0, 20)
+    .map((c) => {
+      const statusRaw = String(c.status ?? 'active');
+      const status: 'active' | 'draft' | 'archived' =
+        statusRaw === 'draft' || statusRaw === 'archived' ? statusRaw : 'active';
+      const rawExercises = Array.isArray(c.exercises)
+        ? (c.exercises as Array<Record<string, unknown>>)
+        : [];
+      return {
+        cardId: String(c.cardId ?? c.id ?? ''),
+        name: String(c.name ?? 'Workout Card'),
+        category: String(c.category ?? 'Custom'),
+        status,
+        version: Math.max(1, Math.round(Number(c.version ?? 1) || 1)),
+        isFavorite: Boolean(c.isFavorite),
+        estimatedDurationMinutes: Math.max(
+          1,
+          Math.round(Number(c.estimatedDurationMinutes ?? 20) || 20)
+        ),
+        lastPerformedAt: typeof c.lastPerformedAt === 'string' ? c.lastPerformedAt : null,
+        exercises: rawExercises.slice(0, 8).map((ex, i) => ({
+          id: String(ex.id ?? `card-ex-${i}`),
+          exerciseId: String(ex.exerciseId ?? ''),
+          exerciseName: String(ex.exerciseName ?? 'Exercise'),
+          machineId: String(ex.machineId ?? 'lat-pulldown'),
+          machineName: String(ex.machineName ?? 'SmartGym Machine'),
+          targetMuscleGroup: String(ex.targetMuscleGroup ?? 'Back'),
+          restSeconds: Number(ex.restSeconds ?? 90) || 90,
+          notes:
+            typeof ex.notes === 'string' && ex.notes.trim()
+              ? ex.notes.trim().slice(0, 240)
+              : undefined,
+          pins: mapPinsShared(
+            Array.isArray(ex.pins) ? (ex.pins as Array<Record<string, unknown>>) : []
+          ),
+        })),
+      };
+    })
+    .filter((c) => c.cardId.length > 0 && c.exercises.length > 0);
+
   const normalizedHistory: CoachHistorySnapshot[] = raw.history
     .map((h) => ({
       historyId: String(h.historyId ?? ''),
       workoutName: String(h.workoutName ?? 'Workout'),
+      sourceCardId:
+        typeof h.sourceCardId === 'string' && h.sourceCardId.trim()
+          ? h.sourceCardId.trim()
+          : null,
+      sourceCardVersion:
+        typeof h.sourceCardVersion === 'number' && Number.isFinite(h.sourceCardVersion)
+          ? h.sourceCardVersion
+          : null,
+      sourceCardName:
+        typeof h.sourceCardName === 'string' && h.sourceCardName.trim()
+          ? h.sourceCardName.trim()
+          : null,
       machineId: String(h.machineId ?? 'lat-pulldown'),
       machineName: String(h.machineName ?? 'Machine'),
       category: String(h.category ?? 'Custom'),
@@ -265,12 +370,48 @@ export function buildCoachFitnessContext(raw: {
         | 'hardware',
       durationSeconds: Number(h.durationSeconds ?? 0) || 0,
       completedSetsCount: Number(h.completedSetsCount ?? 0) || 0,
+      skippedSetsCount: Number(h.skippedSetsCount ?? 0) || 0,
       totalReps: Number(h.totalReps ?? 0) || 0,
       totalVolumeKg: Number(h.totalVolumeKg ?? 0) || 0,
       maxWeightKg: Number(h.maxWeightKg ?? 0) || 0,
       completedAt: String(h.completedAt ?? new Date(nowMs).toISOString()),
     }))
     .sort((a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime());
+
+  // Card-wise actual completed session summaries (grouped by sourceCardId)
+  const historyByCard = new Map<string, CoachHistorySnapshot[]>();
+  for (const h of normalizedHistory) {
+    if (!h.sourceCardId) continue;
+    const list = historyByCard.get(h.sourceCardId) ?? [];
+    list.push(h);
+    historyByCard.set(h.sourceCardId, list);
+  }
+  const cardNameMap = new Map(savedCards.map((c) => [c.cardId, c.name]));
+  const cardPerformanceSummaries: CoachCardPerformanceSummary[] = [];
+  for (const [cardId, sessions] of historyByCard.entries()) {
+    const sorted = [...sessions].sort(
+      (a, b) => new Date(b.completedAt).getTime() - new Date(a.completedAt).getTime()
+    );
+    const latest = sorted[0];
+    const previous = sorted[1];
+    cardPerformanceSummaries.push({
+      cardId,
+      cardName: cardNameMap.get(cardId) ?? latest.sourceCardName ?? latest.workoutName,
+      sessionsCount: sorted.length,
+      completedSetsTotal: sorted.reduce((sum, s) => sum + s.completedSetsCount, 0),
+      skippedSetsTotal: sorted.reduce((sum, s) => sum + s.skippedSetsCount, 0),
+      actualTotalReps: sorted.reduce((sum, s) => sum + s.totalReps, 0),
+      actualTotalVolumeKg: Math.round(sorted.reduce((sum, s) => sum + s.totalVolumeKg, 0)),
+      latestMaxWeightKg: latest.maxWeightKg,
+      latestCompletedAt: latest.completedAt,
+      progressionDeltaKg: previous
+        ? Math.round((latest.maxWeightKg - previous.maxWeightKg) * 10) / 10
+        : null,
+    });
+  }
+  cardPerformanceSummaries.sort(
+    (a, b) => new Date(b.latestCompletedAt).getTime() - new Date(a.latestCompletedAt).getTime()
+  );
 
   const sevenDaysAgoMs = nowMs - 7 * 86_400_000;
   const fourteenDaysAgoMs = nowMs - 14 * 86_400_000;
@@ -318,6 +459,8 @@ export function buildCoachFitnessContext(raw: {
     shareProgressWithCoach: true,
     activePlan,
     savedWorkouts,
+    savedCards,
+    cardPerformanceSummaries,
     recentHistory: normalizedHistory.slice(0, 12),
     personalRecords,
     metrics: {
@@ -383,6 +526,40 @@ export function formatCoachPromptContext(ctx: SanitizedCoachContext): string {
     lines.push('Saved 4-Pin Workouts: None saved yet.');
   }
 
+  if (ctx.savedCards.length > 0) {
+    lines.push(
+      'Saved My Workout Cards (User Card Library):\n' +
+        ctx.savedCards
+          .map((c) => {
+            const exText = c.exercises
+              .map(
+                (ex) =>
+                  `${ex.exerciseName} [${ex.machineId}, rest ${ex.restSeconds}s${ex.notes ? `, note="${ex.notes}"` : ''}]: ` +
+                  ex.pins
+                    .map((p) => `Pin${p.pinNumber}:${p.enabled ? `${p.weightKg}kgx${p.targetReps}` : 'OFF'}`)
+                    .join(', ')
+              )
+              .join(' | ');
+            return `- "${c.name}" (cardId=${c.cardId}, v${c.version}, status=${c.status}, ${c.category}, ~${c.estimatedDurationMinutes}m${c.isFavorite ? ', FAVORITE' : ''}): ${exText}`;
+          })
+          .join('\n')
+    );
+  } else {
+    lines.push('Saved My Workout Cards: None created yet.');
+  }
+
+  if (ctx.cardPerformanceSummaries.length > 0) {
+    lines.push(
+      'Card-Wise Actual Completed Performance (excluding skipped/unlogged sets):\n' +
+        ctx.cardPerformanceSummaries
+          .map(
+            (cp) =>
+              `- ${cp.cardName} (cardId=${cp.cardId}): ${cp.sessionsCount} completed sessions, ${cp.completedSetsTotal} sets done (${cp.skippedSetsTotal} skipped), ${cp.actualTotalReps} actual reps, ${cp.actualTotalVolumeKg}kg actual volume, latest max ${cp.latestMaxWeightKg}kg${cp.progressionDeltaKg !== null ? ` (delta vs prior: ${cp.progressionDeltaKg >= 0 ? '+' : ''}${cp.progressionDeltaKg}kg)` : ''}`
+          )
+          .join('\n')
+    );
+  }
+
   if (ctx.recentHistory.length > 0) {
     lines.push(
       'Recent Completed Sessions (newest first):\n' +
@@ -390,7 +567,7 @@ export function formatCoachPromptContext(ctx: SanitizedCoachContext): string {
           .slice(0, 8)
           .map(
             (h) =>
-              `- ${h.completedAt.slice(0, 10)} | ${h.workoutName} (${h.machineName}) | ${h.executionMode} | ${h.completedSetsCount} sets, ${h.totalReps} reps, max ${h.maxWeightKg}kg, vol ${h.totalVolumeKg}kg`
+              `- ${h.completedAt.slice(0, 10)} | ${h.workoutName}${h.sourceCardName ? ` [Card: ${h.sourceCardName} v${h.sourceCardVersion ?? 1}]` : ''} (${h.machineName}) | ${h.executionMode} | ${h.completedSetsCount} completed sets${h.skippedSetsCount > 0 ? ` (${h.skippedSetsCount} skipped)` : ''}, ${h.totalReps} actual reps, max ${h.maxWeightKg}kg, vol ${h.totalVolumeKg}kg`
           )
           .join('\n')
     );

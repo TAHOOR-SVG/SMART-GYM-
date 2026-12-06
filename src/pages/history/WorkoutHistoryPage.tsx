@@ -29,7 +29,7 @@ const PAGE_SIZE = 10;
 export default function WorkoutHistoryPage() {
   const navigate = useNavigate();
   const { user, profileReady } = useAuth();
-  const { workoutHistory: realtimeLatest, settings } = useAppState();
+  const { workoutHistory: realtimeLatest, workoutCards, settings } = useAppState();
 
   const [pagedItems, setPagedItems] = useState<WorkoutSessionRecord[]>([]);
   const [cursor, setCursor] = useState<QueryDocumentSnapshot | null>(null);
@@ -41,6 +41,7 @@ export default function WorkoutHistoryPage() {
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('all');
   const [customDate, setCustomDate] = useState('');
   const [exerciseFilter, setExerciseFilter] = useState('all');
+  const [cardFilter, setCardFilter] = useState('all');
   const [selectedSession, setSelectedSession] = useState<WorkoutSessionRecord | null>(null);
 
   const loadFirstPage = useCallback(async () => {
@@ -87,9 +88,27 @@ export default function WorkoutHistoryPage() {
     }
   };
 
+  const cardFilterOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    workoutCards.forEach((c) => map.set(c.id, c.name));
+    const source = pagedItems.length > 0 ? pagedItems : realtimeLatest;
+    source.forEach((r) => {
+      if (r.sourceCardId && !map.has(r.sourceCardId)) {
+        map.set(r.sourceCardId, r.sourceCardName ?? r.workoutName);
+      }
+    });
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [workoutCards, pagedItems, realtimeLatest]);
+
   const filteredRecords = useMemo(() => {
     const source = pagedItems.length > 0 ? pagedItems : realtimeLatest;
     return source.filter((record) => {
+      if (cardFilter === '__cards_only__' && !record.sourceCardId) {
+        return false;
+      }
+      if (cardFilter !== 'all' && cardFilter !== '__cards_only__' && record.sourceCardId !== cardFilter) {
+        return false;
+      }
       if (!recordMatchesExerciseFilter(record, exerciseFilter)) {
         return false;
       }
@@ -104,7 +123,7 @@ export default function WorkoutHistoryPage() {
       }
       return true;
     });
-  }, [pagedItems, realtimeLatest, dateFilter, customDate, exerciseFilter]);
+  }, [pagedItems, realtimeLatest, dateFilter, customDate, exerciseFilter, cardFilter]);
 
   return (
     <div className="space-y-6">
@@ -171,7 +190,30 @@ export default function WorkoutHistoryPage() {
               </div>
             )}
 
-            <div className="space-y-1.5 sm:min-w-[240px]">
+            <div className="space-y-1.5 sm:min-w-[200px]">
+              <label
+                htmlFor="history-card-filter"
+                className="block text-xs font-medium text-[var(--sg-text-secondary)]"
+              >
+                Workout Card Filter
+              </label>
+              <select
+                id="history-card-filter"
+                value={cardFilter}
+                onChange={(e) => setCardFilter(e.target.value)}
+                className="w-full min-h-[42px] rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] px-3 text-sm text-[var(--sg-text-primary)] focus:outline-none focus:border-[#E63946]"
+              >
+                <option value="all">All Sessions</option>
+                <option value="__cards_only__">All Card Sessions</option>
+                {cardFilterOptions.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5 sm:min-w-[220px]">
               <label
                 htmlFor="history-exercise-filter"
                 className="block text-xs font-medium text-[var(--sg-text-secondary)]"
@@ -242,6 +284,9 @@ export default function WorkoutHistoryPage() {
                     </span>
                   </div>
                   <p className="text-xs text-[var(--sg-text-secondary)]">
+                    {record.sourceCardId
+                      ? `Card: ${record.sourceCardName ?? record.workoutName} (v${record.sourceCardVersion ?? 1}) · `
+                      : ''}
                     {record.exercises && record.exercises.length > 1
                       ? `${record.exercises.length} exercises`
                       : record.machineName}{' '}
@@ -255,8 +300,9 @@ export default function WorkoutHistoryPage() {
 
                 <div className="flex flex-wrap items-center justify-between md:justify-end gap-4 shrink-0">
                   <span className="text-xs font-mono tabular-nums text-[var(--sg-text-primary)]">
-                    {record.completedSetsCount} sets · {record.totalReps} reps ·{' '}
-                    {formatWeight(record.totalVolumeKg, settings.unit)} ·{' '}
+                    {record.completedSetsCount} sets
+                    {(record.skippedSetsCount ?? 0) > 0 ? ` (${record.skippedSetsCount} skipped)` : ''} ·{' '}
+                    {record.totalReps} reps · {formatWeight(record.totalVolumeKg, settings.unit)} ·{' '}
                     {formatDuration(record.durationSeconds)}
                   </span>
                   <Button
@@ -304,9 +350,21 @@ export default function WorkoutHistoryPage() {
       >
         {selectedSession && (
           <div className="space-y-4 max-h-[65vh] overflow-y-auto pr-1">
+            {selectedSession.sourceCardId && (
+              <p className="text-xs text-[var(--sg-text-secondary)]">
+                Workout Card:{' '}
+                <strong className="text-[var(--sg-text-primary)]">
+                  {selectedSession.sourceCardName ?? selectedSession.workoutName} (v
+                  {selectedSession.sourceCardVersion ?? 1})
+                </strong>
+                {(selectedSession.skippedSetsCount ?? 0) > 0
+                  ? ` · ${selectedSession.skippedSetsCount} skipped sets excluded`
+                  : ''}
+              </p>
+            )}
             <div className="grid grid-cols-3 gap-2.5 text-center text-xs">
               <div className="rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] p-2.5">
-                <p className="text-[var(--sg-text-secondary)]">Sets</p>
+                <p className="text-[var(--sg-text-secondary)]">Sets Done</p>
                 <p className="mt-1 text-sm font-bold font-mono tabular-nums text-[var(--sg-text-primary)]">
                   {selectedSession.completedSetsCount}
                 </p>

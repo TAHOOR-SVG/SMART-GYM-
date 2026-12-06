@@ -6,12 +6,12 @@ import {
   Award,
   Calendar,
   CalendarDays,
-  Dumbbell,
   History,
   Layers,
   MessageSquareCode,
   Play,
   SlidersHorizontal,
+  Star,
   Target,
 } from 'lucide-react';
 import { Button } from '../../components/common/Button';
@@ -37,6 +37,8 @@ export default function DashboardPage() {
     savedConfigs,
     workoutsLoading,
     setActiveWorkoutConfig,
+    workoutCards,
+    cardsLoading,
     activeWorkoutPlan,
     plansLoading,
     activeSession,
@@ -80,9 +82,9 @@ export default function DashboardPage() {
         subtitle={`${todayFormatted} · ${profile.email ?? 'Authenticated Session'}`}
         actions={
           <>
-            <Button variant="secondary" onClick={() => navigate('/machines')}>
-              <Dumbbell className="h-4 w-4" aria-hidden="true" />
-              Exercises
+            <Button variant="secondary" onClick={() => navigate('/cards')}>
+              <Layers className="h-4 w-4 text-[#E63946]" aria-hidden="true" />
+              My Workout Cards
             </Button>
             <Button variant="primary" onClick={() => navigate('/live-workout')}>
               <Play className="h-4 w-4" aria-hidden="true" />
@@ -186,6 +188,97 @@ export default function DashboardPage() {
       {/* Main Content Split */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
+          {/* My Workout Cards Quick Launch */}
+          <Card>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--sg-border)]">
+              <div>
+                <h2 className="text-lg font-semibold text-[var(--sg-text-primary)]">
+                  My Workout Cards
+                </h2>
+                <p className="text-xs text-[var(--sg-text-secondary)] mt-0.5">
+                  Launch a saved multi-exercise card with an immutable session snapshot
+                </p>
+              </div>
+              <Link
+                to="/cards"
+                className="text-xs font-semibold text-[#E63946] hover:text-[#FF4655] inline-flex items-center gap-1 whitespace-nowrap"
+              >
+                All Cards ({workoutCards.filter((c) => c.status !== 'archived').length})
+                <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+
+            <div className="pt-4">
+              {cardsLoading ? (
+                <LoadingState rows={2} label="Loading workout cards" />
+              ) : workoutCards.filter((c) => c.status === 'active').length === 0 ? (
+                <EmptyState
+                  icon={Layers}
+                  title="No active Workout Cards yet"
+                  description="Create reusable Workout Cards with ordered exercises, notes, and 4-pin targets."
+                  action={
+                    <Button variant="primary" size="sm" onClick={() => navigate('/cards')}>
+                      Open My Workout Cards
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {[...workoutCards]
+                    .filter((c) => c.status === 'active')
+                    .sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite))
+                    .slice(0, 4)
+                    .map((card) => (
+                      <div
+                        key={card.id}
+                        className="rounded-xl bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            {card.isFavorite && (
+                              <Star
+                                className="h-3.5 w-3.5 text-[#E63946] shrink-0"
+                                fill="currentColor"
+                                aria-hidden="true"
+                              />
+                            )}
+                            <p className="text-sm font-semibold text-[var(--sg-text-primary)] truncate">
+                              {card.name}
+                            </p>
+                          </div>
+                          <p className="text-xs text-[var(--sg-text-secondary)] mt-0.5 truncate font-mono tabular-nums">
+                            {card.category} · {card.exercises.length} ex · ~
+                            {card.estimatedDurationMinutes}m
+                          </p>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={Boolean(activeSession)}
+                          loading={sessionMutating}
+                          onClick={async () => {
+                            try {
+                              await startWorkoutSession({ card, executionMode: 'manual' });
+                              navigate('/live-workout');
+                            } catch (err) {
+                              pushToast({
+                                title: 'Unable to start card',
+                                description: err instanceof Error ? err.message : 'Start failed.',
+                                variant: 'error',
+                              });
+                            }
+                          }}
+                        >
+                          <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                          Start
+                        </Button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          </Card>
+
           {/* Active Workout Plan */}
           <Card>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-[var(--sg-border)]">
@@ -538,7 +631,7 @@ export default function DashboardPage() {
               </h2>
               <StatusIndicator
                 variant={coachHealth?.configured ? 'success' : 'warning'}
-                icon={coachHealth?.configured ? 'ready' : 'info'}
+                icon={coachHealth?.configured ? 'success' : 'info'}
                 label={coachHealth?.configured ? 'Gemini Ready' : 'API Key Required'}
               />
             </div>

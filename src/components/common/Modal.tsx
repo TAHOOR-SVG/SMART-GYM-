@@ -6,11 +6,26 @@ export interface ModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  size?: 'md' | 'lg' | 'xl';
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
 
-export function Modal({ open, onClose, title, description, children, footer }: ModalProps) {
+const MODAL_SIZE_CLASS: Record<NonNullable<ModalProps['size']>, string> = {
+  md: 'max-w-lg',
+  lg: 'max-w-2xl',
+  xl: 'max-w-4xl',
+};
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  size = 'md',
+  children,
+  footer,
+}: ModalProps) {
   useEffect(() => {
     if (!open) return;
     const handleKey = (event: KeyboardEvent) => {
@@ -36,7 +51,9 @@ export function Modal({ open, onClose, title, description, children, footer }: M
         onClick={onClose}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-lg rounded-2xl bg-[var(--sg-bg-card)] border border-[var(--sg-border)] shadow-2xl overflow-hidden">
+      <div
+        className={`relative z-10 w-full ${MODAL_SIZE_CLASS[size]} rounded-2xl bg-[var(--sg-bg-card)] border border-[var(--sg-border)] shadow-2xl overflow-hidden`}
+      >
         <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-[var(--sg-border)]">
           <div>
             <h2 id="sg-modal-title" className="text-lg font-semibold text-[var(--sg-text-primary)]">

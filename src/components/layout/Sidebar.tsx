@@ -8,6 +8,7 @@ import {
   Cpu,
   Dumbbell,
   History,
+  Layers,
   LayoutDashboard,
   MessageSquareCode,
   Play,
@@ -21,6 +22,7 @@ import { BrandLogo } from '../common/BrandLogo';
 
 const ICON_MAP: Record<NavRouteItem['iconName'], React.ComponentType<{ className?: string }>> = {
   LayoutDashboard,
+  Layers,
   Dumbbell,
   SlidersHorizontal,
   CalendarDays,

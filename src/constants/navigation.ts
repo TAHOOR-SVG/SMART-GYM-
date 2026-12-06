@@ -4,6 +4,7 @@ export interface NavRouteItem {
   shortLabel: string;
   iconName:
     | 'LayoutDashboard'
+    | 'Layers'
     | 'Dumbbell'
     | 'SlidersHorizontal'
     | 'CalendarDays'
@@ -18,6 +19,7 @@ export interface NavRouteItem {
 
 export const DESKTOP_SIDEBAR_NAV: ReadonlyArray<NavRouteItem> = [
   { path: '/dashboard', label: 'Dashboard', shortLabel: 'Home', iconName: 'LayoutDashboard' },
+  { path: '/cards', label: 'My Workout Cards', shortLabel: 'Cards', iconName: 'Layers' },
   { path: '/machines', label: 'Exercises & Machines', shortLabel: 'Machines', iconName: 'Dumbbell' },
   { path: '/workouts', label: 'Workout Builder', shortLabel: 'Workouts', iconName: 'SlidersHorizontal' },
   { path: '/plans', label: 'Workout Plans', shortLabel: 'Plans', iconName: 'CalendarDays' },
@@ -32,7 +34,7 @@ export const DESKTOP_SIDEBAR_NAV: ReadonlyArray<NavRouteItem> = [
 
 export const MOBILE_BOTTOM_NAV: ReadonlyArray<NavRouteItem> = [
   { path: '/dashboard', label: 'Home', shortLabel: 'Home', iconName: 'LayoutDashboard' },
-  { path: '/machines', label: 'Machines', shortLabel: 'Machines', iconName: 'Dumbbell' },
+  { path: '/cards', label: 'My Cards', shortLabel: 'Cards', iconName: 'Layers' },
   { path: '/workouts', label: 'Workout', shortLabel: 'Workout', iconName: 'SlidersHorizontal' },
   { path: '/plans', label: 'Plans', shortLabel: 'Plans', iconName: 'CalendarDays' },
   { path: '/profile', label: 'Profile', shortLabel: 'Profile', iconName: 'User' },
@@ -40,6 +42,7 @@ export const MOBILE_BOTTOM_NAV: ReadonlyArray<NavRouteItem> = [
 
 export const ROUTE_TITLES: Record<string, string> = {
   '/dashboard': 'Dashboard',
+  '/cards': 'My Workout Cards',
   '/machines': 'Machine & Exercise Library',
   '/workouts': 'Workout Builder',
   '/plans': 'Personal Workout Plans',

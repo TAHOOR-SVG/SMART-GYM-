@@ -85,6 +85,8 @@ export interface SelectorPinConfig {
   targetReps: number;
 }
 
+export type WorkoutCardStatus = 'active' | 'draft' | 'archived';
+
 export interface WorkoutExerciseConfig {
   id: string;
   exerciseId: string;
@@ -93,7 +95,24 @@ export interface WorkoutExerciseConfig {
   machineName: string;
   targetMuscleGroup: MuscleCategory;
   restSeconds: number;
+  notes?: string;
   pins: [SelectorPinConfig, SelectorPinConfig, SelectorPinConfig, SelectorPinConfig];
+}
+
+export interface WorkoutCard {
+  id: string;
+  uid?: string;
+  name: string;
+  description: string;
+  category: WorkoutCategory;
+  exercises: WorkoutExerciseConfig[];
+  estimatedDurationMinutes: number;
+  status: WorkoutCardStatus;
+  isFavorite: boolean;
+  version: number;
+  lastPerformedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface WorkoutConfig {
@@ -170,6 +189,8 @@ export interface RecordedSetEntry {
   actualWeightKg: number | null;
   actualReps: number | null;
   completed: boolean;
+  skipped?: boolean;
+  skippedAt?: string | null;
   completedAt: string | null;
   executionMode: ExecutionMode;
 }
@@ -182,7 +203,19 @@ export interface SessionExerciseProgress {
   machineName: string;
   targetMuscleGroup: MuscleCategory;
   restSeconds: number;
+  notes?: string;
   sets: RecordedSetEntry[];
+}
+
+export interface SessionCardSnapshot {
+  cardId: string;
+  version: number;
+  name: string;
+  description: string;
+  category: WorkoutCategory;
+  estimatedDurationMinutes: number;
+  exercises: WorkoutExerciseConfig[];
+  capturedAt: string;
 }
 
 export interface WorkoutSession {
@@ -194,6 +227,10 @@ export interface WorkoutSession {
   executionMode: ExecutionMode;
   planId: string | null;
   planDayId: string | null;
+  sourceCardId?: string | null;
+  sourceCardVersion?: number | null;
+  sourceCardName?: string | null;
+  configSnapshot?: SessionCardSnapshot | null;
   startedAt: string;
   pausedAt: string | null;
   completedAt: string | null;
@@ -203,6 +240,7 @@ export interface WorkoutSession {
   exercises: SessionExerciseProgress[];
   totalPlannedSets: number;
   completedSetsCount: number;
+  skippedSetsCount?: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
@@ -373,6 +411,8 @@ export interface WorkoutHistoryExerciseSummary {
   machineName: string;
   category: MuscleCategory;
   completedSets: number;
+  skippedSets?: number;
+  incompleteSets?: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
@@ -383,6 +423,9 @@ export interface WorkoutSessionRecord {
   id: string;
   sessionId?: string;
   workoutId?: string;
+  sourceCardId?: string | null;
+  sourceCardVersion?: number | null;
+  sourceCardName?: string | null;
   workoutName: string;
   machineId: string;
   machineName: string;
@@ -391,11 +434,45 @@ export interface WorkoutSessionRecord {
   completedAt: string;
   durationSeconds: number;
   completedSetsCount: number;
+  skippedSetsCount?: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
   pins: SelectorPinConfig[];
   exercises?: WorkoutHistoryExerciseSummary[];
+}
+
+export interface WorkoutCardComparison {
+  previousSessionId: string;
+  previousCompletedAt: string;
+  volumeDeltaKg: number;
+  repsDelta: number;
+  durationDeltaSeconds: number;
+  maxWeightDeltaKg: number;
+  completedSetsDelta: number;
+}
+
+export interface SessionCompletionSummary {
+  sessionId: string;
+  historyId: string;
+  workoutName: string;
+  sourceCardId: string | null;
+  sourceCardVersion: number | null;
+  sourceCardName: string | null;
+  executionMode: ExecutionMode;
+  completedAt: string;
+  durationSeconds: number;
+  totalPlannedSets: number;
+  completedSetsCount: number;
+  skippedSetsCount: number;
+  incompleteSetsCount: number;
+  totalReps: number;
+  totalVolumeKg: number;
+  maxWeightKg: number;
+  completedExercises: WorkoutHistoryExerciseSummary[];
+  newPersonalRecordsCount: number;
+  improvedPrExerciseIds: string[];
+  previousComparison: WorkoutCardComparison | null;
 }
 
 export interface CoachMessage {
@@ -432,7 +509,9 @@ export interface WorkoutAnalysisResult {
 
 export interface ProgressionRecommendationItem {
   id: string;
+  targetType?: 'workout' | 'card';
   workoutId: string;
+  cardId?: string | null;
   workoutName: string;
   exerciseName: string;
   machineId: string;

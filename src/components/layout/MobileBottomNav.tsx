@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   CalendarDays,
   Dumbbell,
+  Layers,
   LayoutDashboard,
   SlidersHorizontal,
   User,
@@ -11,6 +12,7 @@ import { MOBILE_BOTTOM_NAV } from '../../constants/navigation';
 
 const MOBILE_ICONS = {
   LayoutDashboard,
+  Layers,
   Dumbbell,
   SlidersHorizontal,
   CalendarDays,

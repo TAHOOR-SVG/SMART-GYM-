@@ -6,6 +6,7 @@
 #include "MotorController.h"
 #include "PositionController.h"
 #include "SafetyController.h"
+#include "WiFiManager.h"
 
 struct IncomingPinCommand {
   String commandId;
@@ -22,7 +23,7 @@ class CommandProcessorModule {
 public:
   void processCommand(
     const IncomingPinCommand& cmd,
-    bool wifiConnected,
+    const WiFiManagerModule& wifi,
     const EmergencyStopModule& estop,
     const SensorManagerModule& sensors,
     const PositionControllerModule& position,

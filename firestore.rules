@@ -130,6 +130,33 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidWorkoutCard(data, userId, cardId) {
+      return data.keys().hasAll([
+          'cardId', 'uid', 'name', 'description', 'category', 'exercises',
+          'estimatedDurationMinutes', 'status', 'isFavorite', 'version',
+          'lastPerformedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'cardId', 'uid', 'name', 'description', 'category', 'exercises',
+          'estimatedDurationMinutes', 'status', 'isFavorite', 'version',
+          'lastPerformedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.cardId == cardId
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 60
+        && data.description is string && data.description.size() <= 300
+        && isValidWorkoutCategory(data.category)
+        && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 12
+        && data.estimatedDurationMinutes is int && data.estimatedDurationMinutes >= 1 && data.estimatedDurationMinutes <= 300
+        && data.status in ['active', 'draft', 'archived']
+        && data.isFavorite is bool
+        && data.version is int && data.version >= 1
+        && (data.lastPerformedAt == null || (data.lastPerformedAt is string && data.lastPerformedAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidWorkoutSession(data, userId, sessionId) {
       return data.keys().hasAll([
           'sessionId', 'uid', 'workoutId', 'workoutName', 'category',
@@ -141,10 +168,11 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'sessionId', 'uid', 'workoutId', 'workoutName', 'category',
-          'status', 'executionMode', 'planId', 'planDayId', 'startedAt',
-          'pausedAt', 'completedAt', 'accumulatedActiveSeconds',
+          'status', 'executionMode', 'planId', 'planDayId',
+          'sourceCardId', 'sourceCardVersion', 'sourceCardName', 'configSnapshot',
+          'startedAt', 'pausedAt', 'completedAt', 'accumulatedActiveSeconds',
           'currentExerciseIndex', 'currentSetIndex', 'exercises',
-          'totalPlannedSets', 'completedSetsCount', 'totalReps',
+          'totalPlannedSets', 'completedSetsCount', 'skippedSetsCount', 'totalReps',
           'totalVolumeKg', 'maxWeightKg', 'createdAt', 'updatedAt'
         ])
         && data.sessionId == sessionId
@@ -157,6 +185,10 @@ service cloud.firestore {
         && data.executionMode in ['manual', 'hardware']
         && (data.planId == null || (data.planId is string && data.planId.size() <= 128))
         && (data.planDayId == null || (data.planDayId is string && data.planDayId.size() <= 128))
+        && (!('sourceCardId' in data) || data.sourceCardId == null || (data.sourceCardId is string && data.sourceCardId.size() <= 128))
+        && (!('sourceCardVersion' in data) || data.sourceCardVersion == null || (data.sourceCardVersion is int && data.sourceCardVersion >= 1))
+        && (!('sourceCardName' in data) || data.sourceCardName == null || (data.sourceCardName is string && data.sourceCardName.size() <= 60))
+        && (!('configSnapshot' in data) || data.configSnapshot == null || data.configSnapshot is map)
         && data.startedAt is string && data.startedAt.size() >= 10 && data.startedAt.size() <= 64
         && (data.pausedAt == null || (data.pausedAt is string && data.pausedAt.size() <= 64))
         && (data.completedAt == null || data.completedAt is timestamp)
@@ -166,6 +198,7 @@ service cloud.firestore {
         && data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 12
         && data.totalPlannedSets is int && data.totalPlannedSets >= 1 && data.totalPlannedSets <= 100
         && data.completedSetsCount is int && data.completedSetsCount >= 0 && data.completedSetsCount <= 100
+        && (!('skippedSetsCount' in data) || (data.skippedSetsCount is int && data.skippedSetsCount >= 0 && data.skippedSetsCount <= 100))
         && data.totalReps is int && data.totalReps >= 0 && data.totalReps <= 5000
         && (data.totalVolumeKg is int || data.totalVolumeKg is float) && data.totalVolumeKg >= 0
         && (data.maxWeightKg is int || data.maxWeightKg is float) && data.maxWeightKg >= 0
@@ -180,9 +213,11 @@ service cloud.firestore {
           'maxWeightKg', 'pins', 'completedAt'
         ])
         && data.keys().hasOnly([
-          'historyId', 'sessionId', 'workoutId', 'uid', 'workoutName',
+          'historyId', 'sessionId', 'workoutId',
+          'sourceCardId', 'sourceCardVersion', 'sourceCardName',
+          'uid', 'workoutName',
           'machineId', 'machineName', 'category', 'executionMode',
-          'durationSeconds', 'completedSetsCount', 'totalReps', 'totalVolumeKg',
+          'durationSeconds', 'completedSetsCount', 'skippedSetsCount', 'totalReps', 'totalVolumeKg',
           'maxWeightKg', 'pins', 'exercises', 'completedAt'
         ])
         && data.historyId == historyId
@@ -190,6 +225,9 @@ service cloud.firestore {
         && data.uid == request.auth.uid
         && (!('sessionId' in data) || (data.sessionId is string && data.sessionId.size() <= 128))
         && (!('workoutId' in data) || (data.workoutId is string && data.workoutId.size() <= 128))
+        && (!('sourceCardId' in data) || data.sourceCardId == null || (data.sourceCardId is string && data.sourceCardId.size() <= 128))
+        && (!('sourceCardVersion' in data) || data.sourceCardVersion == null || (data.sourceCardVersion is int && data.sourceCardVersion >= 1))
+        && (!('sourceCardName' in data) || data.sourceCardName == null || (data.sourceCardName is string && data.sourceCardName.size() <= 60))
         && data.workoutName is string && data.workoutName.size() >= 2 && data.workoutName.size() <= 60
         && data.machineId is string && data.machineId.size() >= 2 && data.machineId.size() <= 64
         && data.machineName is string && data.machineName.size() >= 2 && data.machineName.size() <= 80
@@ -197,6 +235,7 @@ service cloud.firestore {
         && (!('executionMode' in data) || data.executionMode in ['manual', 'hardware'])
         && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400
         && (!('completedSetsCount' in data) || (data.completedSetsCount is int && data.completedSetsCount >= 0 && data.completedSetsCount <= 100))
+        && (!('skippedSetsCount' in data) || (data.skippedSetsCount is int && data.skippedSetsCount >= 0 && data.skippedSetsCount <= 100))
         && data.totalReps is int && data.totalReps >= 0 && data.totalReps <= 5000
         && (data.totalVolumeKg is int || data.totalVolumeKg is float) && data.totalVolumeKg >= 0
         && (data.maxWeightKg is int || data.maxWeightKg is float) && data.maxWeightKg >= 0
@@ -334,7 +373,7 @@ service cloud.firestore {
       // Saved workout configurations
       match /workouts/{workoutId} {
         allow get: if isOwner(userId) && isValidId(workoutId);
-        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId);
         allow create: if isOwner(userId)
           && isValidId(workoutId)
           && isValidWorkoutConfig(incoming(), userId, workoutId)
@@ -355,10 +394,35 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(workoutId);
       }
 
+      // Saved workout cards (digital workout routines with version & archive/favorite metadata)
+      match /workoutCards/{cardId} {
+        allow get: if isOwner(userId) && isValidId(cardId);
+        allow list: if isOwner(userId) && isValidId(userId);
+        allow create: if isOwner(userId)
+          && isValidId(cardId)
+          && isValidWorkoutCard(incoming(), userId, cardId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && parentUserExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(cardId)
+          && isValidWorkoutCard(incoming(), userId, cardId)
+          && incoming().cardId == existing().cardId
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'category', 'exercises',
+            'estimatedDurationMinutes', 'status', 'isFavorite',
+            'version', 'lastPerformedAt', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(cardId);
+      }
+
       // Personal workout plans
       match /workoutPlans/{planId} {
         allow get: if isOwner(userId) && isValidId(planId);
-        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId);
         allow create: if isOwner(userId)
           && isValidId(planId)
           && isValidWorkoutPlan(incoming(), userId, planId)
@@ -407,7 +471,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'status', 'pausedAt', 'completedAt', 'accumulatedActiveSeconds',
             'currentExerciseIndex', 'currentSetIndex', 'exercises',
-            'completedSetsCount', 'totalReps', 'totalVolumeKg', 'maxWeightKg', 'updatedAt'
+            'completedSetsCount', 'skippedSetsCount', 'totalReps', 'totalVolumeKg', 'maxWeightKg', 'updatedAt'
           ]);
         allow delete: if isOwner(userId) && isValidId(sessionId);
       }
@@ -449,7 +513,7 @@ service cloud.firestore {
       // Personal records (strictly per exercise)
       match /personalRecords/{recordId} {
         allow get: if isOwner(userId) && isValidId(recordId);
-        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId);
         allow create: if isOwner(userId)
           && isValidId(recordId)
           && isValidPersonalRecord(incoming(), userId, recordId)
@@ -473,7 +537,7 @@ service cloud.firestore {
       // User machines
       match /machines/{machineId} {
         allow get: if isOwner(userId) && isValidId(machineId);
-        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId);
         allow create: if isOwner(userId)
           && isValidId(machineId)
           && isValidUserMachine(incoming(), userId, machineId)
@@ -494,7 +558,7 @@ service cloud.firestore {
       // Paired ESP32-C3 hardware controllers (stores hashed credentials only; never plaintext secrets)
       match /devices/{deviceId} {
         allow get: if isOwner(userId) && isValidId(deviceId);
-        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow list: if isOwner(userId) && isValidId(userId);
         allow create: if isOwner(userId)
           && isValidId(deviceId)
           && isValidUserDevice(incoming(), userId, deviceId)

@@ -29,8 +29,11 @@ import {
   PersonalRecordItem,
   PlanSplitType,
   PlannedWorkoutItem,
+  SessionCompletionSummary,
   ToastNotice,
   UserPreviewProfile,
+  WorkoutCard,
+  WorkoutCardStatus,
   WorkoutConfig,
   WorkoutPlan,
   WorkoutSession,
@@ -39,6 +42,7 @@ import {
 import { useAuth } from './useAuth';
 import { useUserProfile } from './useUserProfile';
 import { useUserSettings } from './useUserSettings';
+import { useWorkoutCards } from './useWorkoutCards';
 import { useWorkoutPlans } from './useWorkoutPlans';
 import { useWorkoutSession } from './useWorkoutSession';
 import { useWorkouts } from './useWorkouts';
@@ -76,6 +80,24 @@ interface AppContextValue {
   duplicateSavedWorkoutByConfig: (source: WorkoutConfig) => Promise<WorkoutConfig>;
   deleteSavedWorkoutById: (workoutId: string) => Promise<void>;
   setActiveWorkoutConfig: (config: WorkoutConfig | null) => void;
+  workoutCards: WorkoutCard[];
+  cardsLoading: boolean;
+  cardsMutating: boolean;
+  cardsError: string | null;
+  createWorkoutCard: (card: WorkoutCard) => Promise<WorkoutCard>;
+  createCardFromWorkout: (
+    config: WorkoutConfig,
+    options?: { description?: string; status?: WorkoutCardStatus; isFavorite?: boolean }
+  ) => Promise<WorkoutCard>;
+  updateWorkoutCard: (
+    card: WorkoutCard,
+    options?: { incrementVersion?: boolean }
+  ) => Promise<WorkoutCard>;
+  duplicateWorkoutCard: (source: WorkoutCard) => Promise<WorkoutCard>;
+  archiveWorkoutCard: (cardId: string) => Promise<void>;
+  restoreWorkoutCard: (cardId: string, status?: 'active' | 'draft') => Promise<void>;
+  toggleFavoriteWorkoutCard: (cardId: string, nextFavorite: boolean) => Promise<void>;
+  deleteWorkoutCard: (cardId: string) => Promise<void>;
   workoutPlans: WorkoutPlan[];
   activeWorkoutPlan: WorkoutPlan | null;
   plansLoading: boolean;
@@ -92,11 +114,14 @@ interface AppContextValue {
   activateWorkoutPlanById: (planId: string) => Promise<void>;
   deleteWorkoutPlanById: (planId: string) => Promise<void>;
   activeSession: WorkoutSession | null;
+  lastCompletionSummary: SessionCompletionSummary | null;
+  clearLastCompletionSummary: () => void;
   sessionLoading: boolean;
   sessionMutating: boolean;
   sessionError: string | null;
   startWorkoutSession: (params: {
-    workout: WorkoutConfig;
+    workout?: WorkoutConfig;
+    card?: WorkoutCard;
     executionMode?: ExecutionMode;
     planId?: string | null;
     planDayId?: string | null;
@@ -108,14 +133,19 @@ interface AppContextValue {
     actualReps: number;
     elapsedActiveSeconds: number;
   }) => Promise<WorkoutSession>;
+  skipWorkoutSet: (params: {
+    exerciseIndex: number;
+    setIndex: number;
+    elapsedActiveSeconds: number;
+  }) => Promise<WorkoutSession>;
+  skipWorkoutExercise: (params: {
+    exerciseIndex: number;
+    elapsedActiveSeconds: number;
+  }) => Promise<WorkoutSession>;
   pauseActiveSession: (elapsedActiveSeconds: number) => Promise<void>;
   resumeActiveSession: () => Promise<void>;
   cancelActiveSession: (elapsedActiveSeconds: number) => Promise<void>;
-  completeActiveSession: (elapsedActiveSeconds: number) => Promise<{
-    completedSession: WorkoutSession;
-    historyId: string;
-    newPersonalRecordsCount: number;
-  }>;
+  completeActiveSession: (elapsedActiveSeconds: number) => Promise<SessionCompletionSummary>;
   workoutHistory: WorkoutSessionRecord[];
   historyLoading: boolean;
   historyError: string | null;
@@ -214,6 +244,20 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     deleteWorkout,
   } = useWorkouts(user, profileReady);
   const {
+    workoutCards,
+    loading: cardsLoading,
+    mutating: cardsMutating,
+    error: cardsError,
+    createCard,
+    createCardFromWorkout,
+    updateCard,
+    duplicateCard,
+    archiveCard,
+    restoreCard,
+    toggleFavoriteCard,
+    deleteCard,
+  } = useWorkoutCards(user, profileReady);
+  const {
     plans: workoutPlans,
     activePlan: activeWorkoutPlan,
     loading: plansLoading,
@@ -231,6 +275,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     error: sessionError,
     startSession,
     logSet,
+    skipSet,
+    skipExercise,
     pauseSession,
     resumeSession,
     cancelSession,
@@ -251,6 +297,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [hardwareLoading, setHardwareLoading] = useState(false);
   const [hardwareError, setHardwareError] = useState<string | null>(null);
   const [activeWorkoutConfig, setActiveWorkoutConfig] = useState<WorkoutConfig | null>(null);
+  const [lastCompletionSummary, setLastCompletionSummary] =
+    useState<SessionCompletionSummary | null>(null);
   const [workoutHistory, setWorkoutHistory] = useState<WorkoutSessionRecord[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -273,6 +321,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) {
       setActiveWorkoutConfig(null);
+      setLastCompletionSummary(null);
       setWorkoutHistory([]);
       setHistoryError(null);
       setPersonalRecords([]);
@@ -574,6 +623,33 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [deleteWorkout]
   );
 
+  const clearLastCompletionSummary = useCallback(() => {
+    setLastCompletionSummary(null);
+  }, []);
+
+  const startWorkoutSession = useCallback(
+    async (params: {
+      workout?: WorkoutConfig;
+      card?: WorkoutCard;
+      executionMode?: ExecutionMode;
+      planId?: string | null;
+      planDayId?: string | null;
+    }): Promise<WorkoutSession> => {
+      setLastCompletionSummary(null);
+      return startSession(params);
+    },
+    [startSession]
+  );
+
+  const completeActiveSession = useCallback(
+    async (elapsedActiveSeconds: number): Promise<SessionCompletionSummary> => {
+      const summary = await completeSession(elapsedActiveSeconds, workoutHistory);
+      setLastCompletionSummary(summary);
+      return summary;
+    },
+    [completeSession, workoutHistory]
+  );
+
   const executeCoachTurn = useCallback(
     async (promptText: string, skipSavingUserTurn: boolean) => {
       const trimmed = promptText.trim();
@@ -596,14 +672,22 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           history: coachMessages,
         });
 
+        const safeReply = typeof result?.reply === 'string' ? result.reply.trim() : '';
+        if (!safeReply) {
+          throw new Error('Gemini AI Coach returned an empty response. Please retry.');
+        }
+
         await saveCoachMessageToDb({
           uid: user.uid,
           sender: 'assistant',
-          content: result.reply,
+          content: safeReply,
           model: result.model,
         });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unable to reach Gemini AI Coach.';
+        const msg =
+          err instanceof Error && err.message.trim()
+            ? err.message.trim()
+            : 'Unable to reach Gemini AI Coach.';
         setCoachError(msg);
         await saveCoachMessageToDb({
           uid: user.uid,
@@ -668,6 +752,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       duplicateSavedWorkoutByConfig,
       deleteSavedWorkoutById,
       setActiveWorkoutConfig,
+      workoutCards,
+      cardsLoading,
+      cardsMutating,
+      cardsError,
+      createWorkoutCard: createCard,
+      createCardFromWorkout,
+      updateWorkoutCard: updateCard,
+      duplicateWorkoutCard: duplicateCard,
+      archiveWorkoutCard: archiveCard,
+      restoreWorkoutCard: restoreCard,
+      toggleFavoriteWorkoutCard: toggleFavoriteCard,
+      deleteWorkoutCard: deleteCard,
       workoutPlans,
       activeWorkoutPlan,
       plansLoading,
@@ -678,15 +774,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       activateWorkoutPlanById: setPlanActive,
       deleteWorkoutPlanById: removePlan,
       activeSession,
+      lastCompletionSummary,
+      clearLastCompletionSummary,
       sessionLoading,
       sessionMutating,
       sessionError,
-      startWorkoutSession: startSession,
+      startWorkoutSession,
       logWorkoutSet: logSet,
+      skipWorkoutSet: skipSet,
+      skipWorkoutExercise: skipExercise,
       pauseActiveSession: pauseSession,
       resumeActiveSession: resumeSession,
       cancelActiveSession: cancelSession,
-      completeActiveSession: completeSession,
+      completeActiveSession,
       workoutHistory,
       historyLoading,
       historyError,
@@ -734,6 +834,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       updateSavedWorkout,
       duplicateSavedWorkoutByConfig,
       deleteSavedWorkoutById,
+      workoutCards,
+      cardsLoading,
+      cardsMutating,
+      cardsError,
+      createCard,
+      createCardFromWorkout,
+      updateCard,
+      duplicateCard,
+      archiveCard,
+      restoreCard,
+      toggleFavoriteCard,
+      deleteCard,
       workoutPlans,
       activeWorkoutPlan,
       plansLoading,
@@ -744,15 +856,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       setPlanActive,
       removePlan,
       activeSession,
+      lastCompletionSummary,
+      clearLastCompletionSummary,
       sessionLoading,
       sessionMutating,
       sessionError,
-      startSession,
+      startWorkoutSession,
       logSet,
+      skipSet,
+      skipExercise,
       pauseSession,
       resumeSession,
       cancelSession,
-      completeSession,
+      completeActiveSession,
       workoutHistory,
       historyLoading,
       historyError,

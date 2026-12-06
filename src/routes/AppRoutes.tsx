@@ -1,24 +1,26 @@
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from '../components/auth/ProtectedRoute';
 import { LoadingState } from '../components/common/LoadingState';
 import { AppShell } from '../components/layout/AppShell';
+import { lazyRoute } from '../utils/lazyRoute';
 
-const SplashPage = lazy(() => import('../pages/auth/SplashPage'));
-const LoginPage = lazy(() => import('../pages/auth/LoginPage'));
-const SignupPage = lazy(() => import('../pages/auth/SignupPage'));
-const DashboardPage = lazy(() => import('../pages/dashboard/DashboardPage'));
-const MachineLibraryPage = lazy(() => import('../pages/machines/MachineLibraryPage'));
-const MachineDetailsPage = lazy(() => import('../pages/machines/MachineDetailsPage'));
-const WorkoutConfigPage = lazy(() => import('../pages/workouts/WorkoutConfigPage'));
-const WorkoutPlansPage = lazy(() => import('../pages/plans/WorkoutPlansPage'));
-const LiveWorkoutPage = lazy(() => import('../pages/workouts/LiveWorkoutPage'));
-const MachineControlPage = lazy(() => import('../pages/workouts/MachineControlPage'));
-const WorkoutHistoryPage = lazy(() => import('../pages/history/WorkoutHistoryPage'));
-const AnalyticsPage = lazy(() => import('../pages/analytics/AnalyticsPage'));
-const AICoachPage = lazy(() => import('../pages/coach/AICoachPage'));
-const ProfilePage = lazy(() => import('../pages/profile/ProfilePage'));
-const SettingsPage = lazy(() => import('../pages/settings/SettingsPage'));
+const SplashPage = lazyRoute(() => import('../pages/auth/SplashPage'), 'splash');
+const LoginPage = lazyRoute(() => import('../pages/auth/LoginPage'), 'login');
+const SignupPage = lazyRoute(() => import('../pages/auth/SignupPage'), 'signup');
+const DashboardPage = lazyRoute(() => import('../pages/dashboard/DashboardPage'), 'dashboard');
+const WorkoutCardsPage = lazyRoute(() => import('../pages/cards/WorkoutCardsPage'), 'cards');
+const MachineLibraryPage = lazyRoute(() => import('../pages/machines/MachineLibraryPage'), 'machines');
+const MachineDetailsPage = lazyRoute(() => import('../pages/machines/MachineDetailsPage'), 'machine-details');
+const WorkoutConfigPage = lazyRoute(() => import('../pages/workouts/WorkoutConfigPage'), 'workouts');
+const WorkoutPlansPage = lazyRoute(() => import('../pages/plans/WorkoutPlansPage'), 'plans');
+const LiveWorkoutPage = lazyRoute(() => import('../pages/workouts/LiveWorkoutPage'), 'live-workout');
+const MachineControlPage = lazyRoute(() => import('../pages/workouts/MachineControlPage'), 'machine-control');
+const WorkoutHistoryPage = lazyRoute(() => import('../pages/history/WorkoutHistoryPage'), 'history');
+const AnalyticsPage = lazyRoute(() => import('../pages/analytics/AnalyticsPage'), 'analytics');
+const AICoachPage = lazyRoute(() => import('../pages/coach/AICoachPage'), 'coach');
+const ProfilePage = lazyRoute(() => import('../pages/profile/ProfilePage'), 'profile');
+const SettingsPage = lazyRoute(() => import('../pages/settings/SettingsPage'), 'settings');
 
 function ShellRoute({ children }: { children: React.ReactNode }) {
   return (
@@ -81,6 +83,14 @@ export function AppRoutes() {
         element={
           <ShellRoute>
             <DashboardPage />
+          </ShellRoute>
+        }
+      />
+      <Route
+        path="/cards"
+        element={
+          <ShellRoute>
+            <WorkoutCardsPage />
           </ShellRoute>
         }
       />

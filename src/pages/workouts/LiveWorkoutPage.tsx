@@ -1,13 +1,15 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
+  Layers,
   Minus,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   ShieldAlert,
   SkipForward,
   SlidersHorizontal,
@@ -23,6 +25,7 @@ import { LoadingState } from '../../components/common/LoadingState';
 import { Modal } from '../../components/common/Modal';
 import { PageHeader } from '../../components/common/PageHeader';
 import { StatusIndicator } from '../../components/common/StatusIndicator';
+import { WorkoutCompletionSummaryView } from '../../components/workouts/WorkoutCompletionSummaryView';
 import { getMachineById } from '../../constants/machines';
 import { useAppState } from '../../hooks/useAppState';
 import { sendPinCommand } from '../../services/hardwareService';
@@ -45,12 +48,17 @@ export default function LiveWorkoutPage() {
   const {
     activeWorkoutConfig,
     savedConfigs,
+    workoutCards,
     activeSession,
+    lastCompletionSummary,
+    clearLastCompletionSummary,
     sessionLoading,
     sessionMutating,
     sessionError,
     startWorkoutSession,
     logWorkoutSet,
+    skipWorkoutSet,
+    skipWorkoutExercise,
     pauseActiveSession,
     resumeActiveSession,
     cancelActiveSession,
@@ -87,6 +95,21 @@ export default function LiveWorkoutPage() {
   const [completeModalOpen, setCompleteModalOpen] = useState(false);
   const [hardwareBlockedOpen, setHardwareBlockedOpen] = useState(false);
   const [hardwareDispatching, setHardwareDispatching] = useState(false);
+  const [recoveryNoticeDismissed, setRecoveryNoticeDismissed] = useState(false);
+  const [recoveredSessionId, setRecoveredSessionId] = useState<string | null>(null);
+  const observedSessionIdsRef = useRef<Set<string>>(new Set());
+  const [selectedCardId, setSelectedCardId] = useState<string>('');
+
+  const activeCards = useMemo(
+    () => workoutCards.filter((c) => c.status === 'active'),
+    [workoutCards]
+  );
+
+  useEffect(() => {
+    if (!selectedCardId && activeCards.length > 0) {
+      setSelectedCardId(activeCards[0].id);
+    }
+  }, [activeCards, selectedCardId]);
 
   // Sync elapsedSeconds & cursor from activeSession when hydrated/updated
   useEffect(() => {
@@ -94,6 +117,16 @@ export default function LiveWorkoutPage() {
       setElapsedSeconds(0);
       setRestSecondsRemaining(0);
       return;
+    }
+    if (!observedSessionIdsRef.current.has(activeSession.id)) {
+      observedSessionIdsRef.current.add(activeSession.id);
+      const hasExistingProgress =
+        activeSession.status === 'PAUSED' ||
+        activeSession.completedSetsCount > 0 ||
+        (activeSession.skippedSetsCount ?? 0) > 0 ||
+        (activeSession.accumulatedActiveSeconds || 0) > 5;
+      setRecoveredSessionId(hasExistingProgress ? activeSession.id : null);
+      setRecoveryNoticeDismissed(false);
     }
     setElapsedSeconds((prev) =>
       Math.max(prev, activeSession.accumulatedActiveSeconds || 0)
@@ -207,17 +240,31 @@ export default function LiveWorkoutPage() {
     );
   }
 
+  if (!activeSession && lastCompletionSummary) {
+    return (
+      <WorkoutCompletionSummaryView
+        summary={lastCompletionSummary}
+        unit={settings.unit}
+        onNavigateAndClear={(path) => {
+          clearLastCompletionSummary();
+          navigate(path);
+        }}
+      />
+    );
+  }
+
   // Pre-session staging view when no session is IN_PROGRESS or PAUSED
   if (!activeSession) {
+    const selectedCard = activeCards.find((c) => c.id === selectedCardId) ?? activeCards[0];
     return (
       <div className="space-y-6">
         <PageHeader
           title="Live Workout Session"
-          subtitle="Start a guided session in Manual Tracking Mode or Hardware-Verified Mode (when ESP32-C3 safety gates pass)."
+          subtitle="Launch a Workout Card or saved routine in Manual Tracking Mode or Hardware-Verified Mode."
           actions={
             <StatusIndicator
               variant={hardwareModePreflight.ready ? 'success' : 'warning'}
-              icon={hardwareModePreflight.ready ? 'ready' : 'offline'}
+              icon={hardwareModePreflight.ready ? 'success' : 'offline'}
               label={
                 hardwareModePreflight.ready
                   ? 'ESP32-C3 Verified & Ready'
@@ -229,18 +276,85 @@ export default function LiveWorkoutPage() {
 
         {sessionError && <ErrorState title="Session Sync Error" message={sessionError} />}
 
-        {readyWorkouts.length === 0 ? (
+        {activeCards.length > 0 && selectedCard && (
+          <Card padding="lg" className="max-w-2xl space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Layers className="h-4 w-4 text-[#E63946]" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-[var(--sg-text-primary)]">
+                  Start from My Workout Cards
+                </h2>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => navigate('/cards')}>
+                Open Card Library
+              </Button>
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <select
+                aria-label="Choose a Workout Card to launch"
+                value={selectedCard.id}
+                onChange={(e) => setSelectedCardId(e.target.value)}
+                className="flex-1 min-h-[44px] rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] px-3.5 text-sm text-[var(--sg-text-primary)] focus:outline-none focus:border-[#E63946]"
+              >
+                {activeCards.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.exercises.length} exercises · ~{c.estimatedDurationMinutes}m · v
+                    {c.version})
+                  </option>
+                ))}
+              </select>
+              <Button
+                variant="primary"
+                loading={sessionMutating}
+                onClick={async () => {
+                  const modeToStart: ExecutionMode =
+                    requestedExecutionMode === 'hardware' && hardwareModePreflight.ready
+                      ? 'hardware'
+                      : 'manual';
+                  try {
+                    await startWorkoutSession({
+                      card: selectedCard,
+                      executionMode: modeToStart,
+                    });
+                    pushToast({
+                      title: 'Workout card session started',
+                      description: `Locked immutable snapshot for "${selectedCard.name}" (v${selectedCard.version}).`,
+                      variant: 'success',
+                    });
+                  } catch (err) {
+                    pushToast({
+                      title: 'Could not start card session',
+                      description: err instanceof Error ? err.message : 'Start failed.',
+                      variant: 'error',
+                    });
+                  }
+                }}
+              >
+                <Play className="h-4 w-4" aria-hidden="true" />
+                Start Card
+              </Button>
+            </div>
+          </Card>
+        )}
+
+        {readyWorkouts.length === 0 && activeCards.length === 0 ? (
           <EmptyState
             icon={SlidersHorizontal}
-            title="No ready workouts available"
-            description="Create and save a validated (non-draft) workout configuration before starting a live workout session."
+            title="No ready workouts or cards available"
+            description="Create a Workout Card or a validated workout routine before starting a live workout session."
             action={
-              <Button variant="primary" onClick={() => navigate('/workouts')}>
-                Open Workout Builder
-              </Button>
+              <div className="flex flex-wrap gap-3 justify-center">
+                <Button variant="primary" onClick={() => navigate('/cards')}>
+                  Open My Workout Cards
+                </Button>
+                <Button variant="secondary" onClick={() => navigate('/workouts')}>
+                  Open Workout Builder
+                </Button>
+              </div>
             }
           />
-        ) : (
+        ) : readyWorkouts.length > 0 ? (
           <Card padding="lg" className="max-w-2xl space-y-5">
             {/* Execution Mode Selector */}
             <div className="space-y-2">
@@ -304,9 +418,10 @@ export default function LiveWorkoutPage() {
               >
                 {readyWorkouts.map((w) => {
                   const s = computeWorkoutSummary(w);
+                  const exCount = s.exerciseCount ?? 1;
                   return (
                     <option key={w.id} value={w.id}>
-                      {w.workoutName} ({s.exerciseCount ?? 1} exercises · {s.enabledPinCount} sets)
+                      {w.workoutName} ({exCount} {exCount === 1 ? 'exercise' : 'exercises'} · {s.enabledPinCount} sets)
                     </option>
                   );
                 })}
@@ -319,8 +434,11 @@ export default function LiveWorkoutPage() {
                   {stagedWorkout.workoutName}
                 </p>
                 <p className="text-[var(--sg-text-secondary)]">
-                  {computeWorkoutSummary(stagedWorkout).exerciseCount ?? 1} exercises ·{' '}
-                  {computeWorkoutSummary(stagedWorkout).enabledPinCount} planned sets ·{' '}
+                  {(() => {
+                    const exCount = computeWorkoutSummary(stagedWorkout).exerciseCount ?? 1;
+                    return `${exCount} ${exCount === 1 ? 'exercise' : 'exercises'}`;
+                  })()}{' '}
+                  · {computeWorkoutSummary(stagedWorkout).enabledPinCount} planned sets ·{' '}
                   {computeWorkoutSummary(stagedWorkout).totalReps} target reps ·{' '}
                   {formatWeight(computeWorkoutSummary(stagedWorkout).totalVolumeKg, settings.unit)}{' '}
                   planned volume
@@ -332,7 +450,7 @@ export default function LiveWorkoutPage() {
               <Button
                 variant="primary"
                 size="lg"
-                fullWidth
+                className="w-full sm:flex-1"
                 disabled={!stagedWorkout}
                 loading={sessionMutating}
                 onClick={async () => {
@@ -375,16 +493,20 @@ export default function LiveWorkoutPage() {
               </Button>
             </div>
           </Card>
-        )}
+        ) : null}
       </div>
     );
   }
 
   const isPaused = activeSession.status === 'PAUSED';
   const isHardwareSession = activeSession.executionMode === 'hardware';
+  const skippedSetsCount = activeSession.skippedSetsCount ?? 0;
+  const processedSetsCount = activeSession.completedSetsCount + skippedSetsCount;
   const progressPercent = Math.round(
-    (activeSession.completedSetsCount / Math.max(1, activeSession.totalPlannedSets)) * 100
+    (processedSetsCount / Math.max(1, activeSession.totalPlannedSets)) * 100
   );
+  const showRecoveryNotice =
+    !recoveryNoticeDismissed && recoveredSessionId === activeSession.id;
 
   const parseWeightKgFromInput = (): number => {
     const raw = Number(weightInputDisplay);
@@ -491,17 +613,61 @@ export default function LiveWorkoutPage() {
     }
   };
 
+  const handleSkipCurrentSet = async () => {
+    if (!currentExercise || !currentSet || sessionMutating) return;
+    if (isPaused) {
+      setSetInputError('Resume the paused session before skipping sets.');
+      return;
+    }
+    setSetInputError(null);
+    try {
+      await skipWorkoutSet({
+        exerciseIndex: selectedExerciseIdx,
+        setIndex: selectedSetIdx,
+        elapsedActiveSeconds: elapsedSeconds,
+      });
+      pushToast({
+        title: `Set ${currentSet.setNumber} skipped`,
+        description: `${currentExercise.exerciseName} Pin ${currentSet.pinNumber} excluded from reps and volume.`,
+        variant: 'info',
+      });
+    } catch (err) {
+      setSetInputError(err instanceof Error ? err.message : 'Unable to skip set.');
+    }
+  };
+
+  const handleSkipCurrentExercise = async () => {
+    if (!currentExercise || sessionMutating) return;
+    if (isPaused) {
+      setSetInputError('Resume the paused session before skipping an exercise.');
+      return;
+    }
+    setSetInputError(null);
+    try {
+      await skipWorkoutExercise({
+        exerciseIndex: selectedExerciseIdx,
+        elapsedActiveSeconds: elapsedSeconds,
+      });
+      pushToast({
+        title: `Exercise skipped`,
+        description: `Remaining sets on ${currentExercise.exerciseName} marked skipped.`,
+        variant: 'info',
+      });
+    } catch (err) {
+      setSetInputError(err instanceof Error ? err.message : 'Unable to skip exercise.');
+    }
+  };
+
   const handleConfirmComplete = async () => {
     if (sessionMutating) return;
     try {
-      const result = await completeActiveSession(elapsedSeconds);
+      const summary = await completeActiveSession(elapsedSeconds);
       setCompleteModalOpen(false);
       pushToast({
         title: 'Workout session completed',
-        description: `Recorded ${result.completedSession.completedSetsCount} sets (${formatWeight(result.completedSession.totalVolumeKg, settings.unit)})${result.newPersonalRecordsCount > 0 ? ` · ${result.newPersonalRecordsCount} PR updated!` : '.'}`,
+        description: `Recorded ${summary.completedSetsCount} sets (${formatWeight(summary.totalVolumeKg, settings.unit)})${summary.newPersonalRecordsCount > 0 ? ` · ${summary.newPersonalRecordsCount} PR updated!` : '.'}`,
         variant: 'success',
       });
-      navigate('/history');
     } catch (err) {
       setCompleteModalOpen(false);
       pushToast({
@@ -538,12 +704,16 @@ export default function LiveWorkoutPage() {
         title={activeSession.workoutName}
         subtitle={`Exercise ${selectedExerciseIdx + 1} of ${activeSession.exercises.length} · ${
           isHardwareSession ? 'Hardware-Verified Mode' : 'Manual Tracking Mode'
+        }${
+          activeSession.sourceCardId
+            ? ` · From Card v${activeSession.sourceCardVersion ?? 1}`
+            : ''
         }`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <StatusIndicator
               variant={hardwareModePreflight.ready ? 'success' : 'warning'}
-              icon={hardwareModePreflight.ready ? 'ready' : 'offline'}
+              icon={hardwareModePreflight.ready ? 'success' : 'offline'}
               label={
                 hardwareModePreflight.ready
                   ? 'ESP32-C3 Ready'
@@ -562,6 +732,42 @@ export default function LiveWorkoutPage() {
           </div>
         }
       />
+
+      {activeSession.sourceCardId && (
+        <div className="rounded-xl border border-[var(--sg-border)] bg-[var(--sg-bg-secondary)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="inline-flex items-center gap-2 text-[var(--sg-text-primary)]">
+            <Layers className="h-3.5 w-3.5 text-[#E63946]" aria-hidden="true" />
+            Card Snapshot Locked:{' '}
+            <strong>
+              {activeSession.sourceCardName ?? activeSession.workoutName} (v
+              {activeSession.sourceCardVersion ?? 1})
+            </strong>
+          </span>
+          <span className="text-[var(--sg-text-secondary)]">
+            Card edits will not mutate this session
+          </span>
+        </div>
+      )}
+
+      {showRecoveryNotice && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-500/40 bg-amber-950/20 px-4 py-2.5 flex items-center justify-between gap-3 text-xs"
+        >
+          <span className="inline-flex items-center gap-2 text-amber-200">
+            <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            Session recovered cleanly from Firestore ({activeSession.completedSetsCount} completed
+            {skippedSetsCount > 0 ? `, ${skippedSetsCount} skipped` : ''}).
+          </span>
+          <button
+            type="button"
+            onClick={() => setRecoveryNoticeDismissed(true)}
+            className="text-amber-300 hover:text-white underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {sessionError && <ErrorState title="Session Persistence Error" message={sessionError} />}
 
@@ -612,6 +818,12 @@ export default function LiveWorkoutPage() {
                 <h2 className="mt-0.5 text-2xl font-bold text-[var(--sg-text-primary)]">
                   {currentExercise?.exerciseName}
                 </h2>
+                {currentExercise?.notes && (
+                  <p className="mt-1.5 text-xs text-[var(--sg-text-secondary)]">
+                    <span className="font-semibold text-[var(--sg-text-primary)]">Cue: </span>
+                    {currentExercise.notes}
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center gap-3">
@@ -633,8 +845,9 @@ export default function LiveWorkoutPage() {
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[var(--sg-text-primary)]">
-                  Overall Session Progress ({activeSession.completedSetsCount} /{' '}
-                  {activeSession.totalPlannedSets} sets · {activeSession.totalReps} reps)
+                  Overall Session Progress ({activeSession.completedSetsCount} done
+                  {skippedSetsCount > 0 ? ` · ${skippedSetsCount} skipped` : ''} /{' '}
+                  {activeSession.totalPlannedSets} planned · {activeSession.totalReps} reps)
                 </span>
                 <span className="font-mono tabular-nums text-[var(--sg-text-secondary)]">
                   {progressPercent}%
@@ -643,7 +856,7 @@ export default function LiveWorkoutPage() {
               <div
                 className="h-2.5 w-full rounded-full bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] overflow-hidden"
                 role="progressbar"
-                aria-valuenow={activeSession.completedSetsCount}
+                aria-valuenow={processedSetsCount}
                 aria-valuemin={0}
                 aria-valuemax={activeSession.totalPlannedSets}
               >
@@ -656,17 +869,34 @@ export default function LiveWorkoutPage() {
 
             {currentExercise && (
               <div className="space-y-2.5">
-                <h3 className="text-xs font-semibold text-[var(--sg-text-secondary)] uppercase tracking-wider">
-                  Exercise Pin Sequence (Select Set)
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-[var(--sg-text-secondary)] uppercase tracking-wider">
+                    Exercise Pin Sequence (Select Set)
+                  </h3>
+                  {activeSession.exercises.length > 1 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={isPaused || sessionMutating}
+                      onClick={() => void handleSkipCurrentExercise()}
+                    >
+                      <SkipForward className="h-3.5 w-3.5" aria-hidden="true" />
+                      Skip Exercise
+                    </Button>
+                  )}
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   {currentExercise.sets.map((setEntry, sIdx) => {
                     const isSelected = sIdx === selectedSetIdx;
+                    const isSkipped = Boolean(setEntry.skipped && !setEntry.completed);
                     const stateLabel = setEntry.completed
                       ? 'Completed'
-                      : isSelected
-                        ? 'Active'
-                        : 'Next';
+                      : isSkipped
+                        ? 'Skipped'
+                        : isSelected
+                          ? 'Active'
+                          : 'Next';
 
                     return (
                       <button
@@ -678,7 +908,9 @@ export default function LiveWorkoutPage() {
                             ? 'bg-[#E63946]/15 border-[#E63946]'
                             : setEntry.completed
                               ? 'bg-emerald-950/25 border-emerald-500/40'
-                              : 'bg-[var(--sg-bg-secondary)] border-[var(--sg-border)]'
+                              : isSkipped
+                                ? 'bg-amber-950/20 border-amber-500/35 opacity-80'
+                                : 'bg-[var(--sg-bg-secondary)] border-[var(--sg-border)]'
                         }`}
                       >
                         <div className="flex items-center justify-between text-xs">
@@ -689,9 +921,11 @@ export default function LiveWorkoutPage() {
                             className={`font-semibold ${
                               setEntry.completed
                                 ? 'text-emerald-400'
-                                : isSelected
-                                  ? 'text-[#E63946]'
-                                  : 'text-[var(--sg-text-secondary)]'
+                                : isSkipped
+                                  ? 'text-amber-300'
+                                  : isSelected
+                                    ? 'text-[#E63946]'
+                                    : 'text-[var(--sg-text-secondary)]'
                             }`}
                           >
                             {stateLabel}
@@ -700,12 +934,16 @@ export default function LiveWorkoutPage() {
                         <p className="mt-1.5 text-sm font-bold font-mono tabular-nums text-[var(--sg-text-primary)]">
                           {setEntry.completed && setEntry.actualWeightKg !== null
                             ? `${formatWeight(setEntry.actualWeightKg, settings.unit)} × ${setEntry.actualReps}`
-                            : `${formatWeight(setEntry.targetWeightKg, settings.unit)} × ${setEntry.targetReps}`}
+                            : isSkipped
+                              ? 'Skipped'
+                              : `${formatWeight(setEntry.targetWeightKg, settings.unit)} × ${setEntry.targetReps}`}
                         </p>
                         <p className="text-[11px] text-[var(--sg-text-secondary)]">
                           {setEntry.completed
                             ? `Target: ${formatWeight(setEntry.targetWeightKg, settings.unit)} × ${setEntry.targetReps}`
-                            : `Set ${setEntry.setNumber} target`}
+                            : isSkipped
+                              ? '0 reps · 0 vol'
+                              : `Set ${setEntry.setNumber} target`}
                         </p>
                       </button>
                     );
@@ -839,6 +1077,17 @@ export default function LiveWorkoutPage() {
                   </Button>
                   <Button
                     type="button"
+                    variant="secondary"
+                    size="lg"
+                    className="w-full sm:w-auto"
+                    disabled={isPaused || sessionMutating}
+                    onClick={() => void handleSkipCurrentSet()}
+                  >
+                    <SkipForward className="h-4 w-4" aria-hidden="true" />
+                    Skip Set
+                  </Button>
+                  <Button
+                    type="button"
                     variant="outline"
                     size="lg"
                     className="w-full sm:w-auto"
@@ -910,6 +1159,7 @@ export default function LiveWorkoutPage() {
             <div className="space-y-2.5">
               {activeSession.exercises.map((ex, eIdx) => {
                 const doneCount = ex.sets.filter((s) => s.completed).length;
+                const skippedCount = ex.sets.filter((s) => !s.completed && s.skipped).length;
                 const activeEx = eIdx === selectedExerciseIdx;
                 return (
                   <button
@@ -917,7 +1167,7 @@ export default function LiveWorkoutPage() {
                     type="button"
                     onClick={() => {
                       setSelectedExerciseIdx(eIdx);
-                      const firstOpen = ex.sets.findIndex((s) => !s.completed);
+                      const firstOpen = ex.sets.findIndex((s) => !s.completed && !s.skipped);
                       setSelectedSetIdx(firstOpen >= 0 ? firstOpen : 0);
                     }}
                     className={`w-full text-left rounded-xl border p-3.5 transition-colors cursor-pointer ${
@@ -932,7 +1182,7 @@ export default function LiveWorkoutPage() {
                       </span>
                       <span
                         className={`text-xs font-mono tabular-nums ${
-                          doneCount === ex.sets.length
+                          doneCount + skippedCount === ex.sets.length
                             ? 'text-emerald-400'
                             : 'text-[var(--sg-text-secondary)]'
                         }`}
@@ -942,6 +1192,7 @@ export default function LiveWorkoutPage() {
                     </div>
                     <p className="text-xs text-[var(--sg-text-secondary)] mt-0.5">
                       {ex.machineName} · {ex.restSeconds}s rest
+                      {skippedCount > 0 ? ` · ${skippedCount} skipped` : ''}
                     </p>
                   </button>
                 );

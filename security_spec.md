@@ -30,3 +30,6 @@
 16. **Paired Device Secret Exposure / Cross-User Device Control**: `/users/{userId}/devices/{deviceId}` stores only `deviceSecretHash` (64-char SHA-256 hex) and belongs strictly to `userId`; browser users cannot invoke `/api/devices/esp32/*` routes without per-device HMAC-SHA256 verification.
 17. **AI Coach Message Tampering**: `/users/{userId}/coachMessages/{messageId}` is strictly owner-only and immutable after creation (`allow update: if false`).
 18. **RTDB Device Isolation (`database.rules.json`)**: Users may only read devices where `ownerUid === auth.uid`, cannot forge `telemetry` or `acknowledgements` (`auth.token.deviceId === $deviceId` required), and may trigger `eStopEngaged: true` only on owned devices.
+19. **Cross-User Workout Card Isolation**: `/users/{userId}/workoutCards/{cardId}` is strictly owner-only (`request.auth.uid == userId`), enforces `uid == request.auth.uid`, valid status (`active`/`draft`/`archived`), `version >= 1`, `request.time` timestamps, and rejects shadow fields.
+20. **Immutable Card Snapshot Tampering**: `sourceCardId`, `sourceCardVersion`, `sourceCardName`, and `configSnapshot` on `/users/{userId}/workoutSessions/{sessionId}` cannot be mutated on `update` after session creation, guaranteeing card edits never retroactively alter active or completed sessions.
+

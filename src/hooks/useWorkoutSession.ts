@@ -8,14 +8,27 @@ import {
   persistSessionProgressInDb,
   subscribeActiveWorkoutSession,
 } from '../services/firebase/sessionService';
-import { WorkoutConfig, WorkoutSession } from '../types';
+import {
+  ExecutionMode,
+  SessionCompletionSummary,
+  WorkoutCard,
+  WorkoutConfig,
+  WorkoutSession,
+  WorkoutSessionRecord,
+} from '../types';
 import {
   cancelWorkoutSession,
   createInitialWorkoutSession,
   pauseWorkoutSession,
   recordSetInSession,
   resumeWorkoutSession,
+  skipExerciseInSession,
+  skipSetInSession,
 } from '../utils/sessionEngine';
+import {
+  computeSessionCompletionSummary,
+  findPreviousCardSession,
+} from '../utils/workoutCards';
 
 export function useWorkoutSession(user: User | null, profileReady: boolean) {
   const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
@@ -52,8 +65,9 @@ export function useWorkoutSession(user: User | null, profileReady: boolean) {
 
   const startSession = useCallback(
     async (params: {
-      workout: WorkoutConfig;
-      executionMode?: 'manual' | 'hardware';
+      workout?: WorkoutConfig;
+      card?: WorkoutCard;
+      executionMode?: ExecutionMode;
       planId?: string | null;
       planDayId?: string | null;
     }): Promise<WorkoutSession> => {
@@ -64,6 +78,7 @@ export function useWorkoutSession(user: User | null, profileReady: boolean) {
       try {
         const initial = createInitialWorkoutSession({
           workout: params.workout,
+          card: params.card,
           executionMode: params.executionMode ?? 'manual',
           planId: params.planId ?? null,
           planDayId: params.planDayId ?? null,
@@ -104,6 +119,74 @@ export function useWorkoutSession(user: User | null, profileReady: boolean) {
             setIndex: params.setIndex,
             actualWeightKg: params.actualWeightKg,
             actualReps: params.actualReps,
+          }),
+          accumulatedActiveSeconds: Math.max(0, Math.floor(params.elapsedActiveSeconds)),
+        };
+        await persistSessionProgressInDb(user.uid, updated);
+        setActiveSession(updated);
+        return updated;
+      } catch (err) {
+        const msg = extractFriendlyFirestoreMessage(err);
+        setError(msg);
+        throw new Error(msg);
+      } finally {
+        setMutating(false);
+      }
+    },
+    [user, activeSession, mutating]
+  );
+
+  const skipSet = useCallback(
+    async (params: {
+      exerciseIndex: number;
+      setIndex: number;
+      elapsedActiveSeconds: number;
+    }): Promise<WorkoutSession> => {
+      if (!user || !activeSession) {
+        throw new Error('No active workout session.');
+      }
+      if (mutating) throw new Error('Session update is already in progress.');
+      setMutating(true);
+      setError(null);
+      try {
+        const updated = {
+          ...skipSetInSession({
+            session: activeSession,
+            exerciseIndex: params.exerciseIndex,
+            setIndex: params.setIndex,
+          }),
+          accumulatedActiveSeconds: Math.max(0, Math.floor(params.elapsedActiveSeconds)),
+        };
+        await persistSessionProgressInDb(user.uid, updated);
+        setActiveSession(updated);
+        return updated;
+      } catch (err) {
+        const msg = extractFriendlyFirestoreMessage(err);
+        setError(msg);
+        throw new Error(msg);
+      } finally {
+        setMutating(false);
+      }
+    },
+    [user, activeSession, mutating]
+  );
+
+  const skipExercise = useCallback(
+    async (params: {
+      exerciseIndex: number;
+      elapsedActiveSeconds: number;
+    }): Promise<WorkoutSession> => {
+      if (!user || !activeSession) {
+        throw new Error('No active workout session.');
+      }
+      if (mutating) throw new Error('Session update is already in progress.');
+      setMutating(true);
+      setError(null);
+      try {
+        const updated = {
+          ...skipExerciseInSession({
+            session: activeSession,
+            exerciseIndex: params.exerciseIndex,
           }),
           accumulatedActiveSeconds: Math.max(0, Math.floor(params.elapsedActiveSeconds)),
         };
@@ -179,7 +262,10 @@ export function useWorkoutSession(user: User | null, profileReady: boolean) {
   );
 
   const completeSession = useCallback(
-    async (elapsedActiveSeconds: number) => {
+    async (
+      elapsedActiveSeconds: number,
+      priorHistory: WorkoutSessionRecord[] = []
+    ): Promise<SessionCompletionSummary> => {
       if (!user || !activeSession) {
         throw new Error('No active workout session to complete.');
       }
@@ -195,8 +281,21 @@ export function useWorkoutSession(user: User | null, profileReady: boolean) {
           session: activeSession,
           elapsedActiveSeconds,
         });
+        const previousCardSession = findPreviousCardSession(
+          priorHistory,
+          result.completedSession.sourceCardId,
+          result.completedSession.id
+        );
+        const summary = computeSessionCompletionSummary({
+          completedSession: result.completedSession,
+          historyId: result.historyId,
+          exerciseSummaries: result.exerciseSummaries,
+          previousCardSession,
+          newPersonalRecordsCount: result.newPersonalRecordsCount,
+          improvedPrExerciseIds: result.improvedPrExerciseIds,
+        });
         setActiveSession(null);
-        return result;
+        return summary;
       } catch (err) {
         const msg = extractFriendlyFirestoreMessage(err);
         setError(msg);
@@ -216,6 +315,8 @@ export function useWorkoutSession(user: User | null, profileReady: boolean) {
     error,
     startSession,
     logSet,
+    skipSet,
+    skipExercise,
     pauseSession,
     resumeSession,
     cancelSession,

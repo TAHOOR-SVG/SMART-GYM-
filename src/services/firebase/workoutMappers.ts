@@ -74,6 +74,9 @@ export function toFirestoreWorkoutExercises(
         Number.isInteger(item.restSeconds) && item.restSeconds >= 0 && item.restSeconds <= 600
           ? item.restSeconds
           : 90,
+      ...(item.notes && item.notes.trim()
+        ? { notes: item.notes.trim().slice(0, 240) }
+        : {}),
       pins: toFirestorePins(item.pins, safeMachine),
     };
   });
@@ -91,6 +94,7 @@ export function fromFirestoreWorkoutExercises(
       machineName: item.machineName,
       targetMuscleGroup: normalizeMuscleCategory(item.targetMuscleGroup),
       restSeconds: item.restSeconds ?? 90,
+      ...(item.notes ? { notes: item.notes } : {}),
       pins: fromFirestorePins(item.pins),
     }));
   }

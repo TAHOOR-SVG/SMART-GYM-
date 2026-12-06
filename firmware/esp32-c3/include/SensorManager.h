@@ -33,11 +33,26 @@ public:
   MpuReading getMpuReading() const;
   TofReading getTofReading() const;
   const char* healthToString(SensorHealth h) const;
+  bool isSimulated() const;
+
+#if WOKWI_SIMULATION == 1
+  // -1 = auto (virtual Wokwi peripheral), 0 = force rest/idle, 1 = force lifted/motion
+  void setSimulatedStackOverride(int8_t mode);
+  void setSimulatedMotionOverride(int8_t mode);
+  void setSimulatedFault(bool fault);
+  void incrementSimulatedRep();
+#endif
 
 private:
   bool _i2cReady = false;
   MpuReading _mpu;
   TofReading _tof;
+
+#if WOKWI_SIMULATION == 1
+  int8_t _simStackOverride = -1;
+  int8_t _simMotionOverride = -1;
+  bool _simFault = false;
+#endif
 };
 
 #endif

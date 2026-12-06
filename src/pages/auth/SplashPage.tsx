@@ -96,7 +96,7 @@ export default function SplashPage() {
               )}
             </div>
             <p className="mt-3 text-xs text-zinc-400">
-              Firebase Authentication & Cloud Firestore Active · ESP32-C3 Hardware & Gemini Coach integrations scheduled for Stage 03.
+              Firebase Authentication &amp; Cloud Firestore Active · ESP32-C3 Hardware Pairing &amp; Gemini AI Coach Ready.
             </p>
           </div>
 

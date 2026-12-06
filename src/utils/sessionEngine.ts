@@ -3,12 +3,15 @@ import {
   ExecutionMode,
   PersonalRecordItem,
   RecordedSetEntry,
+  SessionCardSnapshot,
   SessionExerciseProgress,
   SessionStatus,
+  WorkoutCard,
   WorkoutConfig,
   WorkoutHistoryExerciseSummary,
   WorkoutSession,
 } from '../types';
+import { buildImmutableCardSnapshot, cardToWorkoutConfig } from './workoutCards';
 import { normalizeWorkoutExercises, validateWorkoutConfiguration } from './workoutValidation';
 
 export const MIN_ACTUAL_REPS = 1;
@@ -29,13 +32,42 @@ export function generateSessionId(): string {
 
 export function createInitialWorkoutSession(params: {
   sessionId?: string;
-  workout: WorkoutConfig;
+  workout?: WorkoutConfig;
+  card?: WorkoutCard;
   executionMode?: ExecutionMode;
   planId?: string | null;
   planDayId?: string | null;
   startedAtIso?: string;
 }): WorkoutSession {
-  const { workout, planId = null, planDayId = null } = params;
+  const { planId = null, planDayId = null } = params;
+  const nowIso = params.startedAtIso ?? new Date().toISOString();
+
+  let workout: WorkoutConfig;
+  let sourceCardId: string | null = null;
+  let sourceCardVersion: number | null = null;
+  let sourceCardName: string | null = null;
+  let configSnapshot: SessionCardSnapshot | null = null;
+
+  if (params.card) {
+    if (params.card.status === 'draft') {
+      throw new Error('Cannot start a workout session from an incomplete draft workout card.');
+    }
+    if (params.card.status === 'archived') {
+      throw new Error('Restore an archived workout card to active before starting a workout session.');
+    }
+    sourceCardId = params.card.id;
+    sourceCardVersion = Math.max(1, Math.floor(params.card.version || 1));
+    sourceCardName = params.card.name.trim();
+    configSnapshot = buildImmutableCardSnapshot(params.card, nowIso);
+    workout = cardToWorkoutConfig({
+      ...params.card,
+      exercises: configSnapshot.exercises,
+    });
+  } else if (params.workout) {
+    workout = params.workout;
+  } else {
+    throw new Error('Provide a workout configuration or workout card to start a session.');
+  }
 
   if (workout.isDraft) {
     throw new Error('Cannot start a workout session from an incomplete draft workout.');
@@ -68,6 +100,8 @@ export function createInitialWorkoutSession(params: {
         actualWeightKg: null,
         actualReps: null,
         completed: false,
+        skipped: false,
+        skippedAt: null,
         completedAt: null,
         executionMode,
       }));
@@ -80,6 +114,7 @@ export function createInitialWorkoutSession(params: {
         machineName: ex.machineName,
         targetMuscleGroup: ex.targetMuscleGroup,
         restSeconds: ex.restSeconds,
+        ...(ex.notes && ex.notes.trim() ? { notes: ex.notes.trim() } : {}),
         sets,
       };
     })
@@ -90,17 +125,20 @@ export function createInitialWorkoutSession(params: {
   }
 
   const totalPlannedSets = exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
-  const nowIso = params.startedAtIso ?? new Date().toISOString();
 
   return {
     id: params.sessionId ?? generateSessionId(),
-    workoutId: workout.id,
+    workoutId: workout.id || sourceCardId || 'custom-session',
     workoutName: workout.workoutName.trim(),
     category: workout.category ?? exercises[0].targetMuscleGroup,
     status: 'IN_PROGRESS',
     executionMode,
     planId,
     planDayId,
+    sourceCardId,
+    sourceCardVersion,
+    sourceCardName,
+    configSnapshot,
     startedAt: nowIso,
     pausedAt: null,
     completedAt: null,
@@ -110,6 +148,7 @@ export function createInitialWorkoutSession(params: {
     exercises,
     totalPlannedSets,
     completedSetsCount: 0,
+    skippedSetsCount: 0,
     totalReps: 0,
     totalVolumeKg: 0,
     maxWeightKg: 0,
@@ -153,17 +192,23 @@ export function validateRecordedSetInput(params: {
 
 export function recomputeSessionTotals(exercises: SessionExerciseProgress[]): {
   completedSetsCount: number;
+  skippedSetsCount: number;
   totalReps: number;
   totalVolumeKg: number;
   maxWeightKg: number;
 } {
   let completedSetsCount = 0;
+  let skippedSetsCount = 0;
   let totalReps = 0;
   let totalVolumeKg = 0;
   let maxWeightKg = 0;
 
   for (const ex of exercises) {
     for (const setItem of ex.sets) {
+      if (setItem.skipped && !setItem.completed) {
+        skippedSetsCount += 1;
+        continue;
+      }
       if (!setItem.completed) continue;
       const w = Number(setItem.actualWeightKg ?? 0);
       const r = Number(setItem.actualReps ?? 0);
@@ -178,6 +223,7 @@ export function recomputeSessionTotals(exercises: SessionExerciseProgress[]): {
 
   return {
     completedSetsCount,
+    skippedSetsCount,
     totalReps,
     totalVolumeKg: Math.round(totalVolumeKg * 10) / 10,
     maxWeightKg: Math.round(maxWeightKg * 10) / 10,
@@ -189,17 +235,19 @@ export function findNextIncompleteCursor(
   afterExerciseIndex: number,
   afterSetIndex: number
 ): { exerciseIndex: number; setIndex: number } {
+  const isOpen = (s: RecordedSetEntry) => !s.completed && !s.skipped;
+
   for (let ei = afterExerciseIndex; ei < exercises.length; ei++) {
     const startSet = ei === afterExerciseIndex ? afterSetIndex + 1 : 0;
     for (let si = startSet; si < exercises[ei].sets.length; si++) {
-      if (!exercises[ei].sets[si].completed) {
+      if (isOpen(exercises[ei].sets[si])) {
         return { exerciseIndex: ei, setIndex: si };
       }
     }
   }
   for (let ei = 0; ei < exercises.length; ei++) {
     for (let si = 0; si < exercises[ei].sets.length; si++) {
-      if (!exercises[ei].sets[si].completed) {
+      if (isOpen(exercises[ei].sets[si])) {
         return { exerciseIndex: ei, setIndex: si };
       }
     }
@@ -250,6 +298,8 @@ export function recordSetInSession(params: {
               actualWeightKg: Math.round(actualWeightKg * 10) / 10,
               actualReps,
               completed: true,
+              skipped: false,
+              skippedAt: null,
               completedAt: timestampIso,
               executionMode: session.executionMode,
             }
@@ -260,6 +310,111 @@ export function recordSetInSession(params: {
 
   const totals = recomputeSessionTotals(nextExercises);
   const nextCursor = findNextIncompleteCursor(nextExercises, exerciseIndex, setIndex);
+
+  return {
+    ...session,
+    exercises: nextExercises,
+    currentExerciseIndex: nextCursor.exerciseIndex,
+    currentSetIndex: nextCursor.setIndex,
+    ...totals,
+    updatedAt: timestampIso,
+  };
+}
+
+export function skipSetInSession(params: {
+  session: WorkoutSession;
+  exerciseIndex: number;
+  setIndex: number;
+  nowIso?: string;
+}): WorkoutSession {
+  const { session, exerciseIndex, setIndex } = params;
+
+  if (isTerminalSessionStatus(session.status)) {
+    throw new Error('Cannot skip sets on a finalized workout session.');
+  }
+
+  const targetExercise = session.exercises[exerciseIndex];
+  const targetSet = targetExercise?.sets[setIndex];
+  if (!targetExercise || !targetSet) {
+    throw new Error('Target exercise or set index does not exist in this session.');
+  }
+
+  const timestampIso = params.nowIso ?? new Date().toISOString();
+  const nextExercises = session.exercises.map((ex, ei) => {
+    if (ei !== exerciseIndex) return ex;
+    return {
+      ...ex,
+      sets: ex.sets.map((s, si) =>
+        si === setIndex
+          ? {
+              ...s,
+              actualWeightKg: null,
+              actualReps: null,
+              completed: false,
+              skipped: true,
+              skippedAt: timestampIso,
+              completedAt: null,
+              executionMode: session.executionMode,
+            }
+          : s
+      ),
+    };
+  });
+
+  const totals = recomputeSessionTotals(nextExercises);
+  const nextCursor = findNextIncompleteCursor(nextExercises, exerciseIndex, setIndex);
+
+  return {
+    ...session,
+    exercises: nextExercises,
+    currentExerciseIndex: nextCursor.exerciseIndex,
+    currentSetIndex: nextCursor.setIndex,
+    ...totals,
+    updatedAt: timestampIso,
+  };
+}
+
+export function skipExerciseInSession(params: {
+  session: WorkoutSession;
+  exerciseIndex: number;
+  nowIso?: string;
+}): WorkoutSession {
+  const { session, exerciseIndex } = params;
+
+  if (isTerminalSessionStatus(session.status)) {
+    throw new Error('Cannot skip exercises on a finalized workout session.');
+  }
+
+  const targetExercise = session.exercises[exerciseIndex];
+  if (!targetExercise) {
+    throw new Error('Target exercise index does not exist in this session.');
+  }
+
+  const timestampIso = params.nowIso ?? new Date().toISOString();
+  const nextExercises = session.exercises.map((ex, ei) => {
+    if (ei !== exerciseIndex) return ex;
+    return {
+      ...ex,
+      sets: ex.sets.map((s) =>
+        s.completed
+          ? s
+          : {
+              ...s,
+              actualWeightKg: null,
+              actualReps: null,
+              completed: false,
+              skipped: true,
+              skippedAt: timestampIso,
+              completedAt: null,
+              executionMode: session.executionMode,
+            }
+      ),
+    };
+  });
+
+  const totals = recomputeSessionTotals(nextExercises);
+  const lastSetIdx = Math.max(0, targetExercise.sets.length - 1);
+  const nextCursor = findNextIncompleteCursor(nextExercises, exerciseIndex, lastSetIdx);
 
   return {
     ...session,
@@ -344,6 +499,8 @@ export function finalizeWorkoutSession(
   const exerciseSummaries: WorkoutHistoryExerciseSummary[] = session.exercises
     .map((ex) => {
       const doneSets = ex.sets.filter((s) => s.completed && (s.actualReps ?? 0) > 0);
+      const skippedSets = ex.sets.filter((s) => !s.completed && s.skipped).length;
+      const incompleteSets = ex.sets.length - doneSets.length - skippedSets;
       const exReps = doneSets.reduce((sum, s) => sum + (s.actualReps ?? 0), 0);
       const exVolume = doneSets.reduce(
         (sum, s) => sum + (s.actualWeightKg ?? 0) * (s.actualReps ?? 0),
@@ -360,6 +517,8 @@ export function finalizeWorkoutSession(
         machineName: ex.machineName,
         category: ex.targetMuscleGroup,
         completedSets: doneSets.length,
+        skippedSets,
+        incompleteSets,
         totalReps: exReps,
         totalVolumeKg: Math.round(exVolume * 10) / 10,
         maxWeightKg: Math.round(exMaxWeight * 10) / 10,

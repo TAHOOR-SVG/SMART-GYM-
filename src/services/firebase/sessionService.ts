@@ -45,6 +45,36 @@ export function mapFirestoreSessionToApp(docData: FirestoreWorkoutSessionDoc): W
     executionMode: docData.executionMode,
     planId: docData.planId ?? null,
     planDayId: docData.planDayId ?? null,
+    sourceCardId: docData.sourceCardId ?? null,
+    sourceCardVersion: docData.sourceCardVersion ?? null,
+    sourceCardName: docData.sourceCardName ?? null,
+    configSnapshot: docData.configSnapshot
+      ? {
+          cardId: docData.configSnapshot.cardId,
+          version: docData.configSnapshot.version,
+          name: docData.configSnapshot.name,
+          description: docData.configSnapshot.description,
+          category: docData.configSnapshot.category,
+          estimatedDurationMinutes: docData.configSnapshot.estimatedDurationMinutes,
+          capturedAt: docData.configSnapshot.capturedAt,
+          exercises: (docData.configSnapshot.exercises ?? []).map((ex) => ({
+            id: ex.id,
+            exerciseId: ex.exerciseId,
+            exerciseName: ex.exerciseName,
+            machineId: ex.machineId,
+            machineName: ex.machineName,
+            targetMuscleGroup: normalizeMuscleCategory(ex.targetMuscleGroup),
+            restSeconds: ex.restSeconds ?? 90,
+            ...(ex.notes ? { notes: ex.notes } : {}),
+            pins: ex.pins.map((p) => ({
+              pinNumber: p.pinNumber,
+              enabled: p.enabled,
+              weightKg: p.weight,
+              targetReps: p.repetitions,
+            })) as [SelectorPinConfig, SelectorPinConfig, SelectorPinConfig, SelectorPinConfig],
+          })),
+        }
+      : null,
     startedAt: docData.startedAt,
     pausedAt: docData.pausedAt ?? null,
     completedAt: completedIso,
@@ -57,6 +87,7 @@ export function mapFirestoreSessionToApp(docData: FirestoreWorkoutSessionDoc): W
     })),
     totalPlannedSets: docData.totalPlannedSets ?? 0,
     completedSetsCount: docData.completedSetsCount ?? 0,
+    skippedSetsCount: docData.skippedSetsCount ?? 0,
     totalReps: docData.totalReps ?? 0,
     totalVolumeKg: docData.totalVolumeKg ?? 0,
     maxWeightKg: docData.maxWeightKg ?? 0,
@@ -94,6 +125,34 @@ export async function createWorkoutSessionInDb(
   }
 
   const path = `users/${uid}/workoutSessions/${session.id}`;
+  const serializedSnapshot = session.configSnapshot
+    ? {
+        cardId: session.configSnapshot.cardId,
+        version: session.configSnapshot.version,
+        name: session.configSnapshot.name.slice(0, 60),
+        description: session.configSnapshot.description.slice(0, 300),
+        category: session.configSnapshot.category,
+        estimatedDurationMinutes: session.configSnapshot.estimatedDurationMinutes,
+        capturedAt: session.configSnapshot.capturedAt,
+        exercises: session.configSnapshot.exercises.map((ex) => ({
+          id: ex.id,
+          exerciseId: ex.exerciseId,
+          exerciseName: ex.exerciseName,
+          machineId: ex.machineId,
+          machineName: ex.machineName,
+          targetMuscleGroup: ex.targetMuscleGroup,
+          restSeconds: ex.restSeconds,
+          ...(ex.notes ? { notes: ex.notes } : {}),
+          pins: ex.pins.map((p) => ({
+            pinNumber: p.pinNumber,
+            enabled: p.enabled,
+            weight: p.weightKg,
+            repetitions: p.targetReps,
+          })),
+        })),
+      }
+    : null;
+
   try {
     await setDoc(doc(db, 'users', uid, 'workoutSessions', session.id), {
       sessionId: session.id,
@@ -105,6 +164,10 @@ export async function createWorkoutSessionInDb(
       executionMode: session.executionMode,
       planId: session.planId,
       planDayId: session.planDayId,
+      sourceCardId: session.sourceCardId ?? null,
+      sourceCardVersion: session.sourceCardVersion ?? null,
+      sourceCardName: session.sourceCardName ? session.sourceCardName.slice(0, 60) : null,
+      configSnapshot: serializedSnapshot,
       startedAt: session.startedAt,
       pausedAt: session.pausedAt,
       completedAt: null,
@@ -114,6 +177,7 @@ export async function createWorkoutSessionInDb(
       exercises: session.exercises,
       totalPlannedSets: session.totalPlannedSets,
       completedSetsCount: session.completedSetsCount,
+      skippedSetsCount: session.skippedSetsCount ?? 0,
       totalReps: session.totalReps,
       totalVolumeKg: session.totalVolumeKg,
       maxWeightKg: session.maxWeightKg,
@@ -141,6 +205,7 @@ export async function persistSessionProgressInDb(
       currentSetIndex: session.currentSetIndex,
       exercises: session.exercises,
       completedSetsCount: session.completedSetsCount,
+      skippedSetsCount: session.skippedSetsCount ?? 0,
       totalReps: session.totalReps,
       totalVolumeKg: session.totalVolumeKg,
       maxWeightKg: session.maxWeightKg,
@@ -166,6 +231,7 @@ export async function cancelSessionInDb(
       currentSetIndex: session.currentSetIndex,
       exercises: session.exercises,
       completedSetsCount: session.completedSetsCount,
+      skippedSetsCount: session.skippedSetsCount ?? 0,
       totalReps: session.totalReps,
       totalVolumeKg: session.totalVolumeKg,
       maxWeightKg: session.maxWeightKg,
@@ -215,7 +281,9 @@ export async function completeWorkoutSessionAtomically(params: {
 }): Promise<{
   completedSession: WorkoutSession;
   historyId: string;
+  exerciseSummaries: ReturnType<typeof finalizeWorkoutSession>['exerciseSummaries'];
   newPersonalRecordsCount: number;
+  improvedPrExerciseIds: string[];
 }> {
   const { uid, session, elapsedActiveSeconds } = params;
   const nowIso = new Date().toISOString();
@@ -235,6 +303,7 @@ export async function completeWorkoutSessionAtomically(params: {
 
   try {
     let newPersonalRecordsCount = 0;
+    const improvedPrExerciseIds: string[] = [];
 
     await runTransaction(db, async (tx) => {
       // 1. Read session first (idempotency guard)
@@ -285,10 +354,19 @@ export async function completeWorkoutSessionAtomically(params: {
         }
       }
 
+      // 4. Read linked WorkoutCard doc before any writes (if triggered from a card)
+      let cardRef: ReturnType<typeof doc> | null = null;
+      let cardExists = false;
+      if (session.sourceCardId) {
+        cardRef = doc(db, 'users', uid, 'workoutCards', session.sourceCardId);
+        const cardSnap = await tx.get(cardRef);
+        cardExists = cardSnap.exists();
+      }
+
       // Compute PR updates cleanly using pure engine
       const prDeltas = computeExercisePersonalRecordDeltas(finalSession, existingPrMap);
 
-      // 4. Write terminal COMPLETED state on session
+      // 5. Write terminal COMPLETED state on session
       tx.update(sessionRef, {
         status: 'COMPLETED',
         pausedAt: null,
@@ -298,18 +376,24 @@ export async function completeWorkoutSessionAtomically(params: {
         currentSetIndex: finalSession.currentSetIndex,
         exercises: finalSession.exercises,
         completedSetsCount: finalSession.completedSetsCount,
+        skippedSetsCount: finalSession.skippedSetsCount ?? 0,
         totalReps: finalSession.totalReps,
         totalVolumeKg: finalSession.totalVolumeKg,
         maxWeightKg: finalSession.maxWeightKg,
         updatedAt: serverTimestamp(),
       });
 
-      // 5. Write deterministic WorkoutHistory record (historyId === sessionId)
+      // 6. Write deterministic WorkoutHistory record (historyId === sessionId)
       const primaryEx = exerciseSummaries[0];
       tx.set(historyRef, {
         historyId: session.id,
         sessionId: session.id,
         workoutId: session.workoutId,
+        sourceCardId: finalSession.sourceCardId ?? null,
+        sourceCardVersion: finalSession.sourceCardVersion ?? null,
+        sourceCardName: finalSession.sourceCardName
+          ? finalSession.sourceCardName.slice(0, 60)
+          : null,
         uid,
         workoutName: finalSession.workoutName.slice(0, 60),
         machineId: primaryEx?.machineId ?? 'lat-pulldown',
@@ -318,6 +402,7 @@ export async function completeWorkoutSessionAtomically(params: {
         executionMode: finalSession.executionMode,
         durationSeconds: finalSession.accumulatedActiveSeconds,
         completedSetsCount: finalSession.completedSetsCount,
+        skippedSetsCount: finalSession.skippedSetsCount ?? 0,
         totalReps: finalSession.totalReps,
         totalVolumeKg: finalSession.totalVolumeKg,
         maxWeightKg: finalSession.maxWeightKg,
@@ -326,10 +411,11 @@ export async function completeWorkoutSessionAtomically(params: {
         completedAt: serverTimestamp(),
       });
 
-      // 6. Write per-exercise PersonalRecords where improved or newly established
+      // 7. Write per-exercise PersonalRecords where improved or newly established
       for (const delta of prDeltas) {
         if (!delta.isNewOrImproved) continue;
         newPersonalRecordsCount += 1;
+        improvedPrExerciseIds.push(delta.exerciseId);
         const prRef = doc(db, 'users', uid, 'personalRecords', delta.recordId);
         if (existingPrMap.has(delta.recordId)) {
           tx.update(prRef, {
@@ -361,7 +447,7 @@ export async function completeWorkoutSessionAtomically(params: {
         }
       }
 
-      // 7. Mark planned day completed inside linked WorkoutPlan ONLY after valid COMPLETED session
+      // 8. Mark planned day completed inside linked WorkoutPlan ONLY after valid COMPLETED session
       if (planRef && planDocData && session.planDayId) {
         const updatedDays = (planDocData.days ?? []).map((day) =>
           day.dayId === session.planDayId
@@ -377,12 +463,22 @@ export async function completeWorkoutSessionAtomically(params: {
           updatedAt: serverTimestamp(),
         });
       }
+
+      // 9. Update source WorkoutCard lastPerformedAt strictly upon valid COMPLETED session
+      if (cardRef && cardExists) {
+        tx.update(cardRef, {
+          lastPerformedAt: nowIso,
+          updatedAt: serverTimestamp(),
+        });
+      }
     });
 
     return {
       completedSession: finalSession,
       historyId: session.id,
+      exerciseSummaries,
       newPersonalRecordsCount,
+      improvedPrExerciseIds,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `users/${uid}/workoutSessions/${session.id}`);

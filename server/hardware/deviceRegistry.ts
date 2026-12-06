@@ -9,6 +9,7 @@ import {
   COMMAND_TTL_MS,
   createDefaultPins,
   createDefaultSensors,
+  DEVICE_TIMESTAMP_SKEW_MS,
   evaluateSafetyInterlocks,
   isHeartbeatFresh,
   isValidCommandTransition,
@@ -50,6 +51,7 @@ interface StoredDeviceRecord {
   lastHeartbeatAt: string | null;
   pairedAt: string;
   eStopEngaged: boolean;
+  softwareEstopLatched: boolean;
   safetyLockReason: string | null;
   currentPin: 1 | 2 | 3 | 4 | null;
   requestedPin: 1 | 2 | 3 | 4 | null;
@@ -57,6 +59,7 @@ interface StoredDeviceRecord {
   sensors: DeviceSensorSnapshot;
   commands: PinCommandRecord[];
   seenRequestIds: Set<string>;
+  seenAuthNonces: Map<string, number>;
   errorLogs: DeviceErrorEntry[];
   lastConfirmedOperation: string | null;
 }
@@ -141,6 +144,12 @@ export class HardwareDeviceRegistry {
               ? 'Controller went offline before completing acknowledgement.'
               : 'Command acknowledgement timed out before completion.';
           changed = true;
+        }
+      }
+
+      for (const [replayKey, seenAtMs] of dev.seenAuthNonces.entries()) {
+        if (nowMs - seenAtMs > DEVICE_TIMESTAMP_SKEW_MS * 2) {
+          dev.seenAuthNonces.delete(replayKey);
         }
       }
 
@@ -242,6 +251,7 @@ export class HardwareDeviceRegistry {
           lastHeartbeatAt: null,
           pairedAt: typeof d.pairedAt === 'string' ? d.pairedAt : new Date().toISOString(),
           eStopEngaged: false,
+          softwareEstopLatched: false,
           safetyLockReason: null,
           currentPin: null,
           requestedPin: null,
@@ -249,6 +259,7 @@ export class HardwareDeviceRegistry {
           sensors: createDefaultSensors(),
           commands: [],
           seenRequestIds: new Set(),
+          seenAuthNonces: new Map(),
           errorLogs: [],
           lastConfirmedOperation:
             typeof d.lastConfirmedOperation === 'string' ? d.lastConfirmedOperation : null,
@@ -358,6 +369,7 @@ export class HardwareDeviceRegistry {
       lastHeartbeatAt: null,
       pairedAt: nowIso,
       eStopEngaged: false,
+      softwareEstopLatched: false,
       safetyLockReason: null,
       currentPin: null,
       requestedPin: null,
@@ -365,6 +377,7 @@ export class HardwareDeviceRegistry {
       sensors: createDefaultSensors(),
       commands: [],
       seenRequestIds: new Set(),
+      seenAuthNonces: new Map(),
       errorLogs: [],
       lastConfirmedOperation: null,
     };
@@ -462,6 +475,7 @@ export class HardwareDeviceRegistry {
   ): HardwareDeviceSnapshot {
     const dev = this.getOwnedDeviceOrThrow(deviceId, ownerUid);
     dev.eStopEngaged = true;
+    dev.softwareEstopLatched = true;
     dev.status = 'SAFETY_LOCKED';
     dev.safetyLockReason = reason?.trim() || 'Software E-Stop lock triggered by user.';
     for (const cmd of dev.commands) {
@@ -564,6 +578,8 @@ export class HardwareDeviceRegistry {
     timestamp: string;
     signature: string;
     rawBody: string;
+    nonce?: string;
+    nowMs?: number;
   }): StoredDeviceRecord {
     const dev = this.devices.get(params.deviceId);
     if (!dev || !dev.deviceSecretRuntime) {
@@ -572,17 +588,38 @@ export class HardwareDeviceRegistry {
       throw err;
     }
 
+    const nowMs = params.nowMs ?? Date.now();
     const hmac = verifyDeviceHmac({
       secret: dev.deviceSecretRuntime,
       timestamp: params.timestamp,
       rawBody: params.rawBody,
       providedHex: params.signature,
+      nowMs,
     });
     if (!hmac.valid) {
       const err = new Error(hmac.error || 'Device authentication failed.');
       (err as Error & { statusCode?: number }).statusCode = 401;
       throw err;
     }
+
+    for (const [k, seenAtMs] of dev.seenAuthNonces.entries()) {
+      if (nowMs - seenAtMs > DEVICE_TIMESTAMP_SKEW_MS * 2) {
+        dev.seenAuthNonces.delete(k);
+      }
+    }
+
+    const cleanNonce = params.nonce?.trim() ?? '';
+    const replayKey = cleanNonce
+      ? `n:${cleanNonce}`
+      : `s:${params.timestamp.trim()}.${params.signature.trim().toLowerCase()}`;
+
+    if (dev.seenAuthNonces.has(replayKey)) {
+      const err = new Error('Replay detected: signed device request or nonce already used.');
+      (err as Error & { statusCode?: number }).statusCode = 401;
+      throw err;
+    }
+    dev.seenAuthNonces.set(replayKey, nowMs);
+
     return dev;
   }
 
@@ -606,6 +643,13 @@ export class HardwareDeviceRegistry {
     if (typeof params.actuatorVerified === 'boolean') {
       dev.actuatorVerified = params.actuatorVerified;
     }
+    if (dev.softwareEstopLatched) {
+      dev.eStopEngaged = true;
+      dev.status = 'SAFETY_LOCKED';
+      this.broadcastToOwner(dev.ownerUid);
+      return this.toSnapshot(dev);
+    }
+
     if (typeof params.eStopEngaged === 'boolean') {
       dev.eStopEngaged = params.eStopEngaged;
     }
@@ -700,6 +744,7 @@ export class HardwareDeviceRegistry {
     verifiedPin?: 1 | 2 | 3 | 4 | null;
     verifiedWeightKg?: number | null;
     reason?: string | null;
+    nowMs?: number;
   }): PinCommandRecord {
     const dev = params.device;
     const cmd = dev.commands.find((c) => c.commandId === params.commandId);
@@ -708,6 +753,20 @@ export class HardwareDeviceRegistry {
       (err as Error & { statusCode?: number }).statusCode = 404;
       throw err;
     }
+
+    const nowMs = params.nowMs ?? Date.now();
+    if (
+      (cmd.status === 'PENDING' || cmd.status === 'ACCEPTED' || cmd.status === 'EXECUTING') &&
+      nowMs > new Date(cmd.expiresAt).getTime()
+    ) {
+      cmd.status = 'EXPIRED';
+      cmd.reason = 'Command acknowledgement window expired.';
+      this.broadcastToOwner(dev.ownerUid);
+      const err = new Error(`Command "${params.commandId}" has expired and can no longer be acknowledged.`);
+      (err as Error & { statusCode?: number }).statusCode = 409;
+      throw err;
+    }
+
     if (!isValidCommandTransition(cmd.status, params.status)) {
       const err = new Error(
         `Invalid command transition from ${cmd.status} to ${params.status}.`
@@ -716,7 +775,7 @@ export class HardwareDeviceRegistry {
       throw err;
     }
 
-    const nowIso = new Date().toISOString();
+    const nowIso = new Date(nowMs).toISOString();
     cmd.status = params.status;
     if (params.reason) cmd.reason = params.reason.slice(0, 240);
 
