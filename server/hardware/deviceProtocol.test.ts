@@ -410,10 +410,12 @@ test('HardwareDeviceRegistry blocks actuation for Wokwi simulator (unverified ha
   assert.equal(hbSnapshot.actuatorVerified, false);
   assert.equal(hbSnapshot.safety.safeToActuate, false);
 
-  // Even with simulated healthy IMU/ToF, positionFeedback unverified + actuatorVerified false must block commands
+  // Even with simulated healthy IMU/ToF, positionFeedback unverified + simulated flag must block commands
   const healthy = buildHealthySensors();
   const telSnapshot = registry.handleDeviceTelemetry({
     device: dev,
+    simulated: true,
+    telemetrySource: 'WOKWI_SIMULATION',
     mpu6050: healthy.mpu6050,
     tof: healthy.tof,
     positionFeedback: {
@@ -424,6 +426,8 @@ test('HardwareDeviceRegistry blocks actuation for Wokwi simulator (unverified ha
       motorCurrentMa: 0,
     },
   });
+  assert.equal(telSnapshot.sensors.simulated, true);
+  assert.equal(telSnapshot.sensors.telemetrySource, 'WOKWI_SIMULATION');
   assert.equal(telSnapshot.safety.safeToActuate, false);
   assert.throws(
     () =>
@@ -437,6 +441,18 @@ test('HardwareDeviceRegistry blocks actuation for Wokwi simulator (unverified ha
       }),
     /Safety interlock blocked actuation/i
   );
+
+  // Even if all sensors & actuatorVerified were set true, simulated=true must still block physical actuation
+  const simBlocked = evaluateSafetyInterlocks({
+    status: 'ONLINE',
+    lastHeartbeatAt: new Date().toISOString(),
+    eStopEngaged: false,
+    actuatorVerified: true,
+    sensors: { ...healthy, simulated: true, telemetrySource: 'WOKWI_SIMULATION' },
+    commands: [],
+  });
+  assert.equal(simBlocked.safeToActuate, false);
+  assert.ok(simBlocked.blockingReasons.some((r) => /Wokwi virtual simulation/i.test(r)));
 
   // Engaging user software E-Stop locks controller and survives subsequent heartbeats with eStopEngaged: false
   const locked = registry.triggerSoftwareEmergencyStop(

@@ -6,6 +6,7 @@ import {
   Award,
   Calendar,
   CalendarDays,
+  Cpu,
   History,
   Layers,
   MessageSquareCode,
@@ -47,10 +48,20 @@ export default function DashboardPage() {
     workoutHistory,
     historyLoading,
     personalRecords,
+    hardwareDevices,
+    hardwareLoading,
     coachHealth,
     settings,
     pushToast,
   } = useAppState();
+
+  const primaryHardwareDevice = hardwareDevices[0] ?? null;
+  const primaryHardwareSimulated = Boolean(
+    primaryHardwareDevice &&
+      (primaryHardwareDevice.sensors.simulated ||
+        primaryHardwareDevice.sensors.telemetrySource === 'WOKWI_SIMULATION' ||
+        primaryHardwareDevice.firmwareVersion.toLowerCase().includes('wokwi-sim'))
+  );
 
   const todayFormatted = new Intl.DateTimeFormat('en-US', {
     weekday: 'long',
@@ -621,6 +632,80 @@ export default function DashboardPage() {
                   ))}
                 </div>
               )}
+            </div>
+          </Card>
+
+          <Card>
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--sg-border)]">
+              <h2 className="text-base font-semibold text-[var(--sg-text-primary)]">
+                ESP32-C3 Controller
+              </h2>
+              <StatusIndicator
+                variant={
+                  !primaryHardwareDevice
+                    ? 'neutral'
+                    : primaryHardwareDevice.status === 'SAFETY_LOCKED' ||
+                        primaryHardwareDevice.status === 'ERROR'
+                      ? 'danger'
+                      : primaryHardwareDevice.status === 'ONLINE'
+                        ? primaryHardwareDevice.actuatorVerified && !primaryHardwareSimulated
+                          ? 'success'
+                          : 'warning'
+                        : 'warning'
+                }
+                icon={
+                  !primaryHardwareDevice || primaryHardwareDevice.status !== 'ONLINE'
+                    ? 'offline'
+                    : 'success'
+                }
+                label={
+                  hardwareLoading
+                    ? 'Syncing...'
+                    : !primaryHardwareDevice
+                      ? 'Not Paired'
+                      : primaryHardwareDevice.status === 'ONLINE'
+                        ? primaryHardwareSimulated
+                          ? 'Online · Simulated'
+                          : primaryHardwareDevice.actuatorVerified
+                            ? 'Online · Verified'
+                            : 'Online · Telemetry'
+                        : primaryHardwareDevice.status
+                }
+              />
+            </div>
+            <div className="mt-3 space-y-2 text-xs text-[var(--sg-text-secondary)]">
+              {primaryHardwareDevice ? (
+                <>
+                  <p className="font-semibold text-[var(--sg-text-primary)] truncate">
+                    {primaryHardwareDevice.deviceName}{' '}
+                    <span className="font-mono font-normal text-[var(--sg-text-secondary)]">
+                      ({primaryHardwareDevice.deviceId})
+                    </span>
+                  </p>
+                  <p className="font-mono tabular-nums">
+                    RSSI:{' '}
+                    {primaryHardwareDevice.wifiRssiDbm !== null
+                      ? `${primaryHardwareDevice.wifiRssiDbm} dBm`
+                      : 'N/A'}{' '}
+                    · FW {primaryHardwareDevice.firmwareVersion}
+                  </p>
+                  {primaryHardwareSimulated && (
+                    <p className="text-amber-300">
+                      Simulated Wokwi telemetry active — physical motor actuation remains locked OFF.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <p className="leading-relaxed">
+                  No ESP32-C3 controller paired yet. Pair a physical unit or Wokwi virtual ESP32-C3 to view live telemetry and safety interlocks.
+                </p>
+              )}
+            </div>
+            <div className="mt-4">
+              <Button variant="secondary" fullWidth onClick={() => navigate('/machine-control')}>
+                <Cpu className="h-4 w-4 text-[#E63946]" aria-hidden="true" />
+                {primaryHardwareDevice ? 'Open Machine Control' : 'Pair ESP32-C3'}
+              </Button>
             </div>
           </Card>
 

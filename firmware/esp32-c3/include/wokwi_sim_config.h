@@ -13,13 +13,9 @@
 #define SMARTGYM_DEFAULT_SIM_SERVER_URL "http://host.wokwi.internal:3000"
 #endif
 
-// Wokwi simulator TLS mode:
-// Production (WOKWI_SIMULATION == 0) never uses insecure TLS.
-// Inside Wokwi simulation only, if no custom Root CA PEM is supplied, TLS can accept
-// the target HTTPS endpoint for test telemetry while preserving HMAC-SHA256 device auth.
-#ifndef SMARTGYM_TLS_INSECURE
-#define SMARTGYM_TLS_INSECURE 1
-#endif
+// Strict TLS certificate validation is ALWAYS enabled for HTTPS endpoints
+// (using SMARTGYM_ROOT_CA_PEM if provided, or root_ca_certs.h CA bundle).
+// Insecure TLS (setInsecure) is never used in simulation or production.
 
 // Optional test-only device credentials passed via environment variables (never hardcoded!)
 #ifndef SMARTGYM_SIM_DEVICE_ID

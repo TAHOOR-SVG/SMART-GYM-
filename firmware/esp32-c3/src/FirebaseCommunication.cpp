@@ -1,5 +1,6 @@
 #include "FirebaseCommunication.h"
 #include "hardware_config.h"
+#include "root_ca_certs.h"
 #if WOKWI_SIMULATION == 1
 #include "wokwi_sim_config.h"
 #endif
@@ -81,10 +82,8 @@ bool parseHttpDateToEpoch(const String& dateHeader, time_t& outSec) {
 void configureSecureClient(WiFiClientSecure& secureClient) {
 #ifdef SMARTGYM_ROOT_CA_PEM
   secureClient.setCACert(SMARTGYM_ROOT_CA_PEM);
-#elif (WOKWI_SIMULATION == 1) && (SMARTGYM_TLS_INSECURE == 1)
-  // Allowed strictly inside WOKWI_SIMULATION == 1 for virtual test connectivity;
-  // production builds (WOKWI_SIMULATION == 0) never disable certificate validation.
-  secureClient.setInsecure();
+#else
+  secureClient.setCACert(SMARTGYM_DEFAULT_CA_BUNDLE_PEM);
 #endif
 }
 
@@ -125,6 +124,22 @@ bool FirebaseCommunicationModule::isClockSynced() const {
   struct timeval tv;
   gettimeofday(&tv, nullptr);
   return tv.tv_sec >= MIN_VALID_EPOCH_SEC;
+}
+
+bool FirebaseCommunicationModule::waitForNtpSync(uint32_t timeoutMs) {
+  if (isClockSynced()) {
+    return true;
+  }
+  const uint32_t started = millis();
+  while ((millis() - started) < timeoutMs) {
+    if (isClockSynced()) {
+      Serial.println("[NTP] UTC clock synchronized via SNTP.");
+      return true;
+    }
+    delay(200);
+  }
+  Serial.println("[NTP] SNTP sync wait timed out; will attempt server Date header fallback if available.");
+  return false;
 }
 
 bool FirebaseCommunicationModule::syncClockFromServerDate() {

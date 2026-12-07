@@ -330,11 +330,12 @@ void setup() {
 #endif
   }
 
-  // 3. Connect WiFi + NTP clock (required for HMAC replay protection)
+  // 3. Connect WiFi + NTP clock (required for TLS certificate dates & HMAC replay protection)
   if (gWifi.begin(SMARTGYM_WIFI_SSID, SMARTGYM_WIFI_PASSWORD)) {
     configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
     Serial.printf("[WIFI] Connected to %s (RSSI: %d dBm)\n",
       SMARTGYM_WIFI_SSID, gWifi.getRssiDbm());
+    gComms.waitForNtpSync(6000);
   } else {
     gLogger.log(LogSeverity::WARN, "WIFI_NOT_CONFIGURED", "WiFiManager", "WiFi unavailable.");
   }

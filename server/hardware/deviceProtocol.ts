@@ -28,7 +28,11 @@ export interface PinPositionState {
   lastVerifiedAt: string | null;
 }
 
+export type TelemetrySource = 'HARDWARE' | 'WOKWI_SIMULATION';
+
 export interface DeviceSensorSnapshot {
+  simulated?: boolean;
+  telemetrySource?: TelemetrySource;
   mpu6050: {
     status: SensorHealthState;
     accelMagnitudeG: number;
@@ -197,6 +201,8 @@ export const MACHINE_CATALOGUE_BOUNDS: Record<
 
 export function createDefaultSensors(): DeviceSensorSnapshot {
   return {
+    simulated: false,
+    telemetrySource: 'HARDWARE',
     mpu6050: {
       status: 'UNVERIFIED',
       accelMagnitudeG: 0,
@@ -304,6 +310,11 @@ export function evaluateSafetyInterlocks(params: {
   }
   if (!noConflictingCommandInFlight) {
     blockingReasons.push('Another selector-pin actuation command is already in flight.');
+  }
+  if (params.sensors.simulated === true || params.sensors.telemetrySource === 'WOKWI_SIMULATION') {
+    blockingReasons.push(
+      'Telemetry source is Wokwi virtual simulation — physical motor actuation prohibited.'
+    );
   }
 
   return {

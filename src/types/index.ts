@@ -297,6 +297,8 @@ export interface PinPositionState {
 }
 
 export interface DeviceSensorSnapshot {
+  simulated?: boolean;
+  telemetrySource?: 'HARDWARE' | 'WOKWI_SIMULATION';
   mpu6050: {
     status: SensorHealthState;
     accelMagnitudeG: number;

@@ -63,15 +63,18 @@ The isolated `[env:esp32-c3-wokwi-sim]` environment targets **`board-esp32-c3-de
 1. Build the simulation ELF/BIN image:
    ```bash
    cd firmware/esp32-c3
-   # Optional: point to a custom SmartGym backend URL (defaults to SmartGym dev URL)
-   export SMARTGYM_SERVER_URL="https://ais-dev-g43moqzrhlpn2mcmj7aeim-571213881980.asia-east1.run.app"
+   # Optional: point to a hosted HTTPS SmartGym backend URL (defaults to http://host.wokwi.internal:3000)
+   export SMARTGYM_SERVER_URL="https://your-smartgym-backend.example.com"
    pio run -e esp32-c3-wokwi-sim
    ```
+   - Strict TLS certificate validation is enabled for all `https://` requests via `include/root_ca_certs.h` (or `-DSMARTGYM_ROOT_CA_PEM`); `setInsecure()` is never used.
 2. Start Wokwi:
    - **VS Code Wokwi Extension**: Open `firmware/esp32-c3/diagram.json` and click **Start Simulation**.
-   - **Wokwi CLI**:
+   - **Wokwi CLI** (requires a personal `WOKWI_CLI_TOKEN` from `wokwi.com/dashboard/ci`):
      ```bash
-     wokwi-cli --timeout 0 .
+     cd firmware/esp32-c3
+     export WOKWI_CLI_TOKEN="your_wokwi_token"
+     wokwi-cli --timeout 30000 .
      ```
 3. Pair & provision your virtual ESP32-C3 (no hardcoded production secrets):
    - Open SmartGym → **Machine Control** → **Pair ESP32-C3** → generate a pairing code for e.g. `esp32c3-wokwi-01` → copy the one-time `deviceSecret`.

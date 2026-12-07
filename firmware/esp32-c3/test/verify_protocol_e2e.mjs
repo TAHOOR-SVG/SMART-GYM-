@@ -138,6 +138,8 @@ async function run() {
       '/api/devices/esp32/telemetry',
       'POST',
       {
+        simulated: true,
+        telemetrySource: 'WOKWI_SIMULATION',
         mpu6050: {
           status: 'HEALTHY',
           accelMagnitudeG: 1.0,
@@ -170,6 +172,8 @@ async function run() {
       '/api/devices/esp32/telemetry',
       'POST',
       {
+        simulated: true,
+        telemetrySource: 'WOKWI_SIMULATION',
         mpu6050: {
           status: 'HEALTHY',
           accelMagnitudeG: 1.28,

@@ -1,4 +1,5 @@
 #include "DeviceTelemetry.h"
+#include "hardware_config.h"
 #include <ArduinoJson.h>
 
 String DeviceTelemetryModule::buildTelemetryJson(
@@ -10,6 +11,14 @@ String DeviceTelemetryModule::buildTelemetryJson(
   const TofReading tof = sensors.getTofReading();
 
   JsonDocument doc;
+#if WOKWI_SIMULATION == 1
+  doc["simulated"] = true;
+  doc["telemetrySource"] = "WOKWI_SIMULATION";
+#else
+  doc["simulated"] = false;
+  doc["telemetrySource"] = "HARDWARE";
+#endif
+
   JsonObject mpuObj = doc["mpu6050"].to<JsonObject>();
   mpuObj["status"] = sensors.healthToString(mpu.health);
   mpuObj["accelMagnitudeG"] = mpu.accelMagnitudeG;

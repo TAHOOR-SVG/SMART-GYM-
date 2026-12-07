@@ -640,8 +640,15 @@ export class HardwareDeviceRegistry {
     if (typeof params.wifiRssiDbm === 'number') {
       dev.wifiRssiDbm = params.wifiRssiDbm;
     }
+    const isSimFirmware = dev.firmwareVersion.toLowerCase().includes('wokwi-sim');
     if (typeof params.actuatorVerified === 'boolean') {
-      dev.actuatorVerified = params.actuatorVerified;
+      dev.actuatorVerified = isSimFirmware ? false : params.actuatorVerified;
+    } else if (isSimFirmware) {
+      dev.actuatorVerified = false;
+    }
+    if (isSimFirmware) {
+      dev.sensors.simulated = true;
+      dev.sensors.telemetrySource = 'WOKWI_SIMULATION';
     }
     if (dev.softwareEstopLatched) {
       dev.eStopEngaged = true;
@@ -670,6 +677,8 @@ export class HardwareDeviceRegistry {
 
   handleDeviceTelemetry(params: {
     device: StoredDeviceRecord;
+    simulated?: boolean;
+    telemetrySource?: 'HARDWARE' | 'WOKWI_SIMULATION';
     mpu6050?: Partial<{
       status: SensorHealthState;
       accelMagnitudeG: number;
@@ -699,6 +708,14 @@ export class HardwareDeviceRegistry {
     if (dev.status === 'OFFLINE' || dev.status === 'CONNECTING') {
       dev.status = dev.eStopEngaged ? 'SAFETY_LOCKED' : 'ONLINE';
     }
+
+    const isSimulated = Boolean(
+      params.simulated ||
+        params.telemetrySource === 'WOKWI_SIMULATION' ||
+        dev.firmwareVersion.toLowerCase().includes('wokwi-sim')
+    );
+    dev.sensors.simulated = isSimulated;
+    dev.sensors.telemetrySource = isSimulated ? 'WOKWI_SIMULATION' : 'HARDWARE';
 
     if (params.mpu6050) {
       dev.sensors.mpu6050 = {

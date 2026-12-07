@@ -72,6 +72,8 @@ const espHeartbeatSchema = z.object({
 });
 
 const espTelemetrySchema = z.object({
+  simulated: z.boolean().optional(),
+  telemetrySource: z.enum(['HARDWARE', 'WOKWI_SIMULATION']).optional(),
   mpu6050: z
     .object({
       status: z.enum(['HEALTHY', 'CALIBRATING', 'UNVERIFIED', 'FAULT']).optional(),

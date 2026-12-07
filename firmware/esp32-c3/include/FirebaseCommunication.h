@@ -12,6 +12,7 @@ public:
   void setServerBaseUrl(const String& serverBaseUrl);
   String getServerBaseUrl() const;
   bool isClockSynced() const;
+  bool waitForNtpSync(uint32_t timeoutMs = 6000);
   bool syncClockFromServerDate();
   bool sendHeartbeat(
     const char* firmwareVersion,

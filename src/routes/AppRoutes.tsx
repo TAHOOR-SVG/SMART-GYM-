@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { ProtectedRoute } from '../components/auth/ProtectedRoute';
 import { LoadingState } from '../components/common/LoadingState';
 import { AppShell } from '../components/layout/AppShell';
@@ -21,6 +21,7 @@ const AnalyticsPage = lazyRoute(() => import('../pages/analytics/AnalyticsPage')
 const AICoachPage = lazyRoute(() => import('../pages/coach/AICoachPage'), 'coach');
 const ProfilePage = lazyRoute(() => import('../pages/profile/ProfilePage'), 'profile');
 const SettingsPage = lazyRoute(() => import('../pages/settings/SettingsPage'), 'settings');
+const NotFoundPage = lazyRoute(() => import('../pages/errors/NotFoundPage'), 'not-found');
 
 function ShellRoute({ children }: { children: React.ReactNode }) {
   return (
@@ -183,7 +184,14 @@ export function AppRoutes() {
         }
       />
 
-      <Route path="*" element={<Navigate to="/dashboard" replace />} />
+      <Route
+        path="*"
+        element={
+          <AuthRoute>
+            <NotFoundPage />
+          </AuthRoute>
+        }
+      />
     </Routes>
   );
 }
