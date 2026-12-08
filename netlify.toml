@@ -1,0 +1,22 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  external_node_modules = ["express"]
+  included_files = ["firebase-applet-config.json"]
+
+# 1. API routes MUST take precedence over frontend SPA fallback
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/api/:splat"
+  status = 200
+  force = true
+
+# 2. Frontend SPA fallback for client-side React Router navigation
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

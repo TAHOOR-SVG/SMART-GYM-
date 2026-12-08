@@ -26,6 +26,17 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
 }
 
 async function parseResponse<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    const rawText = await res.text().catch(() => '');
+    throw new ApiClientError(
+      res.status || 502,
+      res.ok
+        ? 'Hardware backend returned an unexpected non-JSON response.'
+        : `Hardware API error (HTTP ${res.status}): ${rawText.slice(0, 120) || 'Unexpected response.'}`,
+      'INVALID_CONTENT_TYPE'
+    );
+  }
   const data = (await res.json().catch(() => ({}))) as { error?: string; code?: string } & T;
   if (!res.ok) {
     throw new ApiClientError(
@@ -156,6 +167,16 @@ export function subscribeHardwareDevicesStream(params: {
   let closed = false;
   let source: EventSource | null = null;
   let reconnectTimer: number | null = null;
+  let consecutiveFailures = 0;
+
+  const scheduleReconnect = () => {
+    if (closed || reconnectTimer !== null) return;
+    const delayMs = Math.min(60_000, 4000 * Math.pow(2, Math.min(consecutiveFailures, 4)));
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      void start();
+    }, delayMs);
+  };
 
   const start = async () => {
     if (closed) return;
@@ -166,7 +187,11 @@ export function subscribeHardwareDevicesStream(params: {
       const token = await currentUser.getIdToken();
       if (closed) return;
       source = new EventSource(apiUrl(`/api/devices/stream?token=${encodeURIComponent(token)}`));
+      source.onopen = () => {
+        consecutiveFailures = 0;
+      };
       source.onmessage = (event) => {
+        consecutiveFailures = 0;
         try {
           const parsed = JSON.parse(event.data) as {
             type?: string;
@@ -180,17 +205,15 @@ export function subscribeHardwareDevicesStream(params: {
         }
       };
       source.onerror = () => {
+        consecutiveFailures += 1;
         source?.close();
         source = null;
-        if (!closed && reconnectTimer === null) {
-          reconnectTimer = window.setTimeout(() => {
-            reconnectTimer = null;
-            void start();
-          }, 5000);
-        }
+        scheduleReconnect();
       };
     } catch (err) {
+      consecutiveFailures += 1;
       params.onError?.(err instanceof Error ? err : new Error(String(err)));
+      scheduleReconnect();
     }
   };
 
