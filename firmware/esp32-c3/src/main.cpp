@@ -25,7 +25,7 @@ constexpr char FIRMWARE_VERSION[] = "0.4.0-esp32c3-wokwi-sim";
 constexpr char FIRMWARE_VERSION[] = "0.4.0-esp32c3";
 #endif
 
-// Configure via build flags or NVS/Serial provisioning; never commit credentials here.
+// Configure via build env vars or NVS/Serial provisioning; never hardcode credentials here.
 #ifndef SMARTGYM_WIFI_SSID
 #define SMARTGYM_WIFI_SSID ""
 #endif
@@ -53,6 +53,8 @@ uint32_t gLastTelemetryMs = 0;
 uint32_t gLastPollMs = 0;
 uint32_t gLastClockSyncAttemptMs = 0;
 bool gLastHeartbeatOk = false;
+bool gSyncImmediateRequested = true;
+bool gPrevWifiConnected = false;
 String gSerialLineBuffer;
 
 String resolveInitialServerUrl() {
@@ -62,6 +64,7 @@ String resolveInitialServerUrl() {
     savedUrl = prefs.getString("serverUrl", "");
     prefs.end();
   }
+  savedUrl.trim();
   if (!savedUrl.isEmpty()) return savedUrl;
 
   String buildUrl = String(SMARTGYM_SERVER_URL);
@@ -71,7 +74,7 @@ String resolveInitialServerUrl() {
 #if WOKWI_SIMULATION == 1
   return String(SMARTGYM_DEFAULT_SIM_SERVER_URL);
 #else
-  return "";
+  return String(SMARTGYM_DEFAULT_PROD_SERVER_URL);
 #endif
 }
 
@@ -83,17 +86,28 @@ void saveServerUrlPreference(const String& url) {
   }
 }
 
+void startSntpSync() {
+  configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
+}
+
+void triggerImmediateBackendSync() {
+  gSyncImmediateRequested = true;
+}
+
 void printSerialHelp() {
   Serial.println("\n=== SmartGym ESP32-C3 Serial Console ===");
   Serial.println("  HELP                         - Show available commands");
   Serial.println("  STATUS                       - Print device, Wi-Fi, safety & sensor status");
+  Serial.println("  WIFI <ssid>|<password>       - Save Wi-Fi credentials in NVS & connect");
+  Serial.println("  CLEAR_WIFI                   - Erase saved Wi-Fi credentials from NVS");
   Serial.println("  PAIR <deviceId> <secret>     - Save NVS credentials from Machine Control");
-  Serial.println("  UNPAIR                       - Clear stored NVS credentials");
+  Serial.println("  UNPAIR                       - Clear stored device NVS credentials");
   Serial.println("  URL <https://server-url>     - Set SmartGym backend URL");
+  Serial.println("  ESTOP                        - Engage local software E-Stop latch");
+  Serial.println("  RELEASE_ESTOP                - Release local latch (unless HW/server locked)");
+  Serial.println("  REBOOT                       - Safely restart ESP32-C3 controller");
 #if WOKWI_SIMULATION == 1
   Serial.println("  --- Wokwi Simulation Controls (Actuators remain UNVERIFIED=0) ---");
-  Serial.println("  ESTOP                        - Engage virtual E-Stop");
-  Serial.println("  RELEASE_ESTOP                - Release local virtual E-Stop (unless server locked)");
   Serial.println("  SIM STACK REST|LIFT|AUTO     - Simulate ToF stack rest/lifted or pot control");
   Serial.println("  SIM MOTION ON|OFF|AUTO       - Simulate MPU6050 motion or I2C sensor");
   Serial.println("  SIM REP                      - Increment simulated rep count");
@@ -110,13 +124,17 @@ void printStatus() {
 #if WOKWI_SIMULATION == 1
   Serial.println("Mode: WOKWI_SIMULATION (SIMULATED SENSORS; ACTUATORS LOCKED)");
 #else
-  Serial.println("Mode: PRODUCTION FIRMWARE");
+  Serial.println("Mode: PRODUCTION HARDWARE TELEMETRY (ACTUATORS SAFETY-LOCKED)");
 #endif
   Serial.printf("Firmware: %s\n", FIRMWARE_VERSION);
   Serial.printf("Safety Gates: ACTUATOR_PINS_VERIFIED=%d, MOTOR_DRIVER_VERIFIED=%d, POSITION_SENSOR_VERIFIED=%d\n",
     ACTUATOR_PINS_VERIFIED, MOTOR_DRIVER_VERIFIED, POSITION_SENSOR_VERIFIED);
-  Serial.printf("Wi-Fi Connected: %s (RSSI: %d dBm)\n",
-    gWifi.isConnected() ? "YES" : "NO", gWifi.getRssiDbm());
+  Serial.printf("Wi-Fi: %s (SSID: %s | IP: %s | RSSI: %d dBm | MAC: %s)\n",
+    gWifi.isConnected() ? "CONNECTED" : "DISCONNECTED",
+    gWifi.hasConfiguredSsid() ? gWifi.getSsid().c_str() : "not set",
+    gWifi.getLocalIp().c_str(),
+    gWifi.getRssiDbm(),
+    gWifi.getMacAddress().c_str());
   Serial.printf("Clock Synced: %s\n", gComms.isClockSynced() ? "YES" : "NO");
   Serial.printf("Server URL: %s\n", gComms.getServerBaseUrl().c_str());
   Serial.printf("Provisioned: %s (deviceId=%s)\n",
@@ -142,6 +160,44 @@ void printStatus() {
   Serial.println("----------------------------------\n");
 }
 
+void handleWifiCommand(const String& rest) {
+  String ssid = "";
+  String password = "";
+  const int pipeIdx = rest.indexOf('|');
+  if (pipeIdx > 0) {
+    ssid = rest.substring(0, pipeIdx);
+    password = rest.substring(pipeIdx + 1);
+  } else {
+    const int spaceIdx = rest.indexOf(' ');
+    if (spaceIdx > 0) {
+      ssid = rest.substring(0, spaceIdx);
+      password = rest.substring(spaceIdx + 1);
+    } else {
+      ssid = rest;
+    }
+  }
+  ssid.trim();
+  if (ssid.isEmpty()) {
+    Serial.println("[WIFI] Usage: WIFI <ssid>|<password>  (or WIFI <ssid> for open networks)");
+    return;
+  }
+
+  Serial.printf("[WIFI] Saving NVS Wi-Fi credentials and connecting to \"%s\"...\n", ssid.c_str());
+  if (gWifi.configureCredentials(ssid, password, 15000)) {
+    gPrevWifiConnected = true;
+    Serial.printf("[WIFI] Connected! IP=%s RSSI=%d dBm\n",
+      gWifi.getLocalIp().c_str(), gWifi.getRssiDbm());
+    startSntpSync();
+    if (!gComms.waitForNtpSync(5000)) {
+      gComms.syncClockFromServerDate();
+    }
+    triggerImmediateBackendSync();
+  } else {
+    gPrevWifiConnected = false;
+    Serial.println("[WIFI] Saved credentials to NVS, connection still pending (will auto-retry every 12s).");
+  }
+}
+
 void handleSerialCommand(String line) {
   line.trim();
   if (line.isEmpty()) return;
@@ -154,13 +210,31 @@ void handleSerialCommand(String line) {
     printStatus();
     return;
   }
+  if (line.startsWith("WIFI ") || line.startsWith("wifi ")) {
+    handleWifiCommand(line.substring(5));
+    return;
+  }
+  if (line.equalsIgnoreCase("CLEAR_WIFI")) {
+    gWifi.clearCredentials();
+    gPrevWifiConnected = false;
+    gLastHeartbeatOk = false;
+    Serial.println("[WIFI] Cleared NVS Wi-Fi credentials.");
+    return;
+  }
+  if (line.equalsIgnoreCase("REBOOT")) {
+    gMotor.stopImmediately("Serial reboot requested");
+    Serial.println("[SYS] Restarting ESP32-C3...");
+    delay(150);
+    ESP.restart();
+    return;
+  }
   if (line.equalsIgnoreCase("UNPAIR")) {
     gAuth.clearCredentials();
     gLastHeartbeatOk = false;
     Serial.println("[AUTH] Cleared stored deviceId and deviceSecret from NVS.");
     return;
   }
-  if (line.startsWith("PAIR ")) {
+  if (line.startsWith("PAIR ") || line.startsWith("pair ")) {
     const String rest = line.substring(5);
     const int spaceIdx = rest.indexOf(' ');
     if (spaceIdx <= 0) {
@@ -176,13 +250,16 @@ void handleSerialCommand(String line) {
       return;
     }
     if (gAuth.saveCredentials(devId, secret)) {
-      Serial.printf("[AUTH] Saved NVS credentials for deviceId=%s. Heartbeats enabled.\n", devId.c_str());
+      gLastHeartbeatOk = false;
+      triggerImmediateBackendSync();
+      Serial.printf("[AUTH] Saved NVS credentials for deviceId=%s. Syncing with %s...\n",
+        devId.c_str(), gComms.getServerBaseUrl().c_str());
     } else {
       Serial.println("[AUTH] Failed to write NVS credentials.");
     }
     return;
   }
-  if (line.startsWith("URL ")) {
+  if (line.startsWith("URL ") || line.startsWith("url ")) {
     String url = line.substring(4);
     url.trim();
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -191,24 +268,32 @@ void handleSerialCommand(String line) {
     }
     gComms.setServerBaseUrl(url);
     saveServerUrlPreference(gComms.getServerBaseUrl());
+    triggerImmediateBackendSync();
     Serial.printf("[COMMS] Updated backend URL to %s\n", gComms.getServerBaseUrl().c_str());
+    return;
+  }
+  if (line.equalsIgnoreCase("ESTOP")) {
+    gEstop.latchSoftwareStop("Software E-Stop latched via Serial console.");
+    triggerImmediateBackendSync();
+    Serial.println("[ESTOP] Software E-Stop ENGAGED.");
+    return;
+  }
+  if (line.equalsIgnoreCase("RELEASE_ESTOP")) {
+#if WOKWI_SIMULATION == 1
+    const bool ok = gEstop.clearSimulationLatch();
+#else
+    const bool ok = gEstop.clearSoftwareLatch();
+#endif
+    if (ok) {
+      triggerImmediateBackendSync();
+      Serial.println("[ESTOP] Local E-Stop latch RELEASED (actuators remain unverified).");
+    } else {
+      Serial.println("[ESTOP] Cannot release: physical NC E-Stop open or server safety lock active.");
+    }
     return;
   }
 
 #if WOKWI_SIMULATION == 1
-  if (line.equalsIgnoreCase("ESTOP")) {
-    gEstop.latchSoftwareStop("[SIMULATION] Virtual E-Stop latched via Serial console.");
-    Serial.println("[WOKWI_SIMULATION][ESTOP] Virtual E-Stop ENGAGED.");
-    return;
-  }
-  if (line.equalsIgnoreCase("RELEASE_ESTOP")) {
-    if (gEstop.clearSimulationLatch()) {
-      Serial.println("[WOKWI_SIMULATION][ESTOP] Virtual E-Stop RELEASED (actuators remain unverified).");
-    } else {
-      Serial.println("[WOKWI_SIMULATION][ESTOP] Cannot release: server software lock is active.");
-    }
-    return;
-  }
   if (line.equalsIgnoreCase("SIM STACK REST")) {
     gSensors.setSimulatedStackOverride(0);
     Serial.println("[WOKWI_SIMULATION] Simulated stack forced to REST (120mm).");
@@ -282,7 +367,7 @@ void pollSerialConsole() {
 
 void setup() {
   Serial.begin(115200);
-  delay(200);
+  delay(250);
 
   gLogger.log(LogSeverity::WARN, "BOOT_START", "Main", "SmartGym ESP32-C3 initializing...");
 
@@ -295,6 +380,12 @@ void setup() {
   Serial.println("  SMARTGYM WOKWI SIMULATION MODE ACTIVE (WOKWI_SIMULATION=1)");
   Serial.println("  ACTUATOR_PINS_VERIFIED=0 | MOTOR_DRIVER_VERIFIED=0 | POS=0");
   Serial.println("  Sensors are SIMULATED. Physical motors remain LOCKED.");
+  Serial.println("=================================================================");
+#else
+  Serial.println("=================================================================");
+  Serial.println("  SMARTGYM ESP32-C3 PRODUCTION TELEMETRY FIRMWARE");
+  Serial.println("  ACTUATOR_PINS_VERIFIED=0 | MOTOR_DRIVER_VERIFIED=0 | POS=0");
+  Serial.println("  Physical motor outputs remain LOCKED until bench verification.");
   Serial.println("=================================================================");
 #endif
 
@@ -325,28 +416,42 @@ void setup() {
       LogSeverity::WARN,
       "DEVICE_UNPROVISIONED",
       "DeviceAuthentication",
-      "No NVS device credentials found. Pair via SmartGym Machine Control."
+      "No NVS device credentials found. Pair in SmartGym Machine Control, then send: PAIR <deviceId> <deviceSecret>"
     );
 #endif
-  }
-
-  // 3. Connect WiFi + NTP clock (required for TLS certificate dates & HMAC replay protection)
-  if (gWifi.begin(SMARTGYM_WIFI_SSID, SMARTGYM_WIFI_PASSWORD)) {
-    configTime(0, 0, "pool.ntp.org", "time.google.com", "time.cloudflare.com");
-    Serial.printf("[WIFI] Connected to %s (RSSI: %d dBm)\n",
-      SMARTGYM_WIFI_SSID, gWifi.getRssiDbm());
-    gComms.waitForNtpSync(6000);
   } else {
-    gLogger.log(LogSeverity::WARN, "WIFI_NOT_CONFIGURED", "WiFiManager", "WiFi unavailable.");
+    Serial.printf("[AUTH] Loaded provisioned deviceId=%s from NVS.\n", gAuth.getDeviceId().c_str());
   }
 
+  // 3. Configure backend URL (NVS override -> build flag -> production default)
   const String serverUrl = resolveInitialServerUrl();
   gComms.begin(serverUrl, &gAuth);
   Serial.printf("[COMMS] Target SmartGym server: %s\n",
     serverUrl.isEmpty() ? "(not set — use URL <url>)" : serverUrl.c_str());
 
-  if (gWifi.isConnected() && !gComms.isClockSynced() && !serverUrl.isEmpty()) {
-    gComms.syncClockFromServerDate();
+  // 4. Connect Wi-Fi (NVS credentials or build flags) + NTP clock
+  if (gWifi.begin(SMARTGYM_WIFI_SSID, SMARTGYM_WIFI_PASSWORD)) {
+    gPrevWifiConnected = true;
+    startSntpSync();
+    Serial.printf("[WIFI] Connected to %s (IP: %s | RSSI: %d dBm)\n",
+      gWifi.getSsid().c_str(), gWifi.getLocalIp().c_str(), gWifi.getRssiDbm());
+    if (!gComms.waitForNtpSync(6000) && !serverUrl.isEmpty()) {
+      gComms.syncClockFromServerDate();
+    }
+  } else if (gWifi.hasConfiguredSsid()) {
+    gLogger.log(
+      LogSeverity::WARN,
+      "WIFI_CONNECT_TIMEOUT",
+      "WiFiManager",
+      "WiFi SSID configured but not connected yet; background reconnect active."
+    );
+  } else {
+    gLogger.log(
+      LogSeverity::WARN,
+      "WIFI_NOT_CONFIGURED",
+      "WiFiManager",
+      "No Wi-Fi configured. Send via Serial: WIFI <ssid>|<password>"
+    );
   }
 
   printSerialHelp();
@@ -359,8 +464,20 @@ void loop() {
   gSensors.sample();
   gPosition.update();
 
+  const bool wifiNow = gWifi.isConnected();
+  if (wifiNow && !gPrevWifiConnected) {
+    Serial.printf("[WIFI] Link restored (IP: %s | RSSI: %d dBm)\n",
+      gWifi.getLocalIp().c_str(), gWifi.getRssiDbm());
+    startSntpSync();
+    triggerImmediateBackendSync();
+  } else if (!wifiNow && gPrevWifiConnected) {
+    Serial.println("[WIFI] Connection lost; holding actuators off and retrying...");
+    gLastHeartbeatOk = false;
+  }
+  gPrevWifiConnected = wifiNow;
+
   // Fail-safe disconnect / E-stop cutoff on every loop iteration
-  if (!gWifi.isConnected() || gEstop.isEngaged()) {
+  if (!wifiNow || gEstop.isEngaged()) {
     if (gMotor.isRunning()) {
       gMotor.stopImmediately("Connectivity loss or E-Stop engaged");
     }
@@ -368,10 +485,10 @@ void loop() {
 
 #if WOKWI_SIMULATION == 1
   digitalWrite(SIM_PIN_SAFETY_LED, gEstop.isEngaged() ? HIGH : LOW);
-  digitalWrite(SIM_PIN_LINK_LED, (gWifi.isConnected() && gAuth.isProvisioned() && gLastHeartbeatOk) ? HIGH : LOW);
+  digitalWrite(SIM_PIN_LINK_LED, (wifiNow && gAuth.isProvisioned() && gLastHeartbeatOk) ? HIGH : LOW);
 #endif
 
-  if (!gWifi.isConnected() || !gAuth.isProvisioned()) {
+  if (!wifiNow || !gAuth.isProvisioned()) {
     delay(200);
     return;
   }
@@ -387,7 +504,12 @@ void loop() {
     return;
   }
 
-  if ((now - gLastHeartbeatMs) >= HEARTBEAT_INTERVAL_MS) {
+  const bool runNow = gSyncImmediateRequested;
+  if (runNow) {
+    gSyncImmediateRequested = false;
+  }
+
+  if (runNow || (now - gLastHeartbeatMs) >= HEARTBEAT_INTERVAL_MS) {
     gLastHeartbeatMs = now;
     bool serverSafetyLocked = false;
     gLastHeartbeatOk = gComms.sendHeartbeat(
@@ -398,26 +520,20 @@ void loop() {
       gEstop.getReason(),
       &serverSafetyLocked
     );
-#if WOKWI_SIMULATION == 1
     if (serverSafetyLocked && !gEstop.isEngaged()) {
       gEstop.latchServerSoftwareStop("Software safety lock engaged from SmartGym app.");
-      Serial.println("[WOKWI_SIMULATION][ESTOP] Server Software Safety Lock latched locally.");
+      Serial.println("[ESTOP] Server Software Safety Lock latched locally.");
     }
-#else
-    if (serverSafetyLocked && !gEstop.isEngaged()) {
-      gEstop.latchSoftwareStop("Software safety lock engaged from SmartGym app.");
-    }
-#endif
     gComms.flushNextError(gLogger);
   }
 
-  if ((now - gLastTelemetryMs) >= TELEMETRY_INTERVAL_MS) {
+  if (runNow || (now - gLastTelemetryMs) >= TELEMETRY_INTERVAL_MS) {
     gLastTelemetryMs = now;
     const String json = gTelemetry.buildTelemetryJson(gSensors, gPosition, gMotor);
     gComms.sendTelemetry(json);
   }
 
-  if ((now - gLastPollMs) >= COMMAND_POLL_INTERVAL_MS) {
+  if (runNow || (now - gLastPollMs) >= COMMAND_POLL_INTERVAL_MS) {
     gLastPollMs = now;
     IncomingPinCommand cmd;
     bool hasCommand = false;

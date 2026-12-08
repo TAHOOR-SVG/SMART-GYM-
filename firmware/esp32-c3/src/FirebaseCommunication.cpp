@@ -214,7 +214,16 @@ bool FirebaseCommunicationModule::postSignedJson(
   http.end();
 
   if (code < 200 || code >= 300) {
-    Serial.printf("[COMMS] POST %s failed (HTTP %d): %s\n", path.c_str(), code, outResponse.c_str());
+    if (code <= 0) {
+      Serial.printf("[COMMS] POST %s transport error (%d): %s\n",
+        path.c_str(), code, HTTPClient::errorToString(code).c_str());
+    } else {
+      Serial.printf("[COMMS] POST %s failed (HTTP %d): %s\n", path.c_str(), code, outResponse.c_str());
+      if (code == 401 && outResponse.indexOf("timestamp") >= 0) {
+        Serial.println("[CLOCK] Backend rejected timestamp skew; resyncing UTC time from server Date header...");
+        syncClockFromServerDate();
+      }
+    }
     return false;
   }
   return true;
@@ -257,7 +266,16 @@ bool FirebaseCommunicationModule::getSigned(
   http.end();
 
   if (code < 200 || code >= 300) {
-    Serial.printf("[COMMS] GET %s failed (HTTP %d): %s\n", path.c_str(), code, outResponse.c_str());
+    if (code <= 0) {
+      Serial.printf("[COMMS] GET %s transport error (%d): %s\n",
+        path.c_str(), code, HTTPClient::errorToString(code).c_str());
+    } else {
+      Serial.printf("[COMMS] GET %s failed (HTTP %d): %s\n", path.c_str(), code, outResponse.c_str());
+      if (code == 401 && outResponse.indexOf("timestamp") >= 0) {
+        Serial.println("[CLOCK] Backend rejected timestamp skew; resyncing UTC time from server Date header...");
+        syncClockFromServerDate();
+      }
+    }
     return false;
   }
   return true;

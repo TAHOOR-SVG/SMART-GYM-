@@ -35,14 +35,32 @@ This PlatformIO project targets the **ESP32-C3** (`esp32-c3-devkitm-1`) machine 
 
 ---
 
-## 3. Production Build & Flashing (PlatformIO)
+## 3. Physical ESP32-C3 Build, Flashing & Provisioning (PlatformIO)
 
-```bash
-cd firmware/esp32-c3
-pio run -e esp32-c3-devkitm-1
-pio run -e esp32-c3-devkitm-1 -t upload
-pio device monitor -b 115200
-```
+1. **Preconfigured Hosted Backend**:
+   - Production builds (`[env:esp32-c3-devkitm-1]`) default to `https://smartgymofficial.netlify.app` with DigiCert Root CA TLS verification enabled (`include/root_ca_certs.h`).
+   - All motor/actuator outputs remain safety-locked (`ACTUATOR_PINS_VERIFIED=0`, `MOTOR_DRIVER_VERIFIED=0`, `POSITION_SENSOR_VERIFIED=0`, all motor GPIOs `UNASSIGNED_GPIO = -1`).
+
+2. **Build & Flash over USB** (`esp32-c3-devkitm-1` uses onboard CP2102N USB-to-UART at `115200` baud; if flashing fails to enter bootloader on your board, hold **BOOT**, tap **RST**, then release **BOOT**):
+   ```bash
+   cd firmware/esp32-c3
+   # Optional: bake Wi-Fi credentials at build time (or configure over Serial below)
+   # export SMARTGYM_WIFI_SSID="Your_2.4GHz_WiFi_SSID"
+   # export SMARTGYM_WIFI_PASSWORD="Your_WiFi_Password"
+   pio run -e esp32-c3-devkitm-1 -t upload
+   pio device monitor -b 115200
+   ```
+   *(Note: ESP32-C3 supports 2.4 GHz Wi-Fi only; 5 GHz-only SSIDs will not connect.)*
+
+3. **Pair & Provision in Serial Monitor (`115200` baud)**:
+   - Open SmartGym (`https://smartgymofficial.netlify.app/machine-control`) → click **Pair ESP32-C3**, generate a challenge code, enter e.g. `esp32c3-lat-01`, and copy the **Serial PAIR Command**.
+   - In PlatformIO Serial Monitor, run:
+     ```text
+     WIFI Your_2.4GHz_SSID|Your_WiFi_Password
+     PAIR esp32c3-lat-01 sgdev_your_one_time_secret_here
+     STATUS
+     ```
+   - Both Wi-Fi credentials and device HMAC credentials are saved in ESP32 NVS (`Preferences`) and survive power cycles. Wait ~4 seconds and verify the web app switches from **OFFLINE** to **ONLINE · TELEMETRY ONLY**.
 
 ---
 

@@ -74,6 +74,11 @@ constexpr int8_t SIM_PIN_ESTOP_BTN = 6;    // Virtual E-Stop toggle pushbutton
 constexpr int8_t SIM_PIN_SAFETY_LED = 7;   // Red LED: Safety lock / E-Stop active
 #endif
 
+// Default hosted SmartGym HTTPS endpoint for production ESP32-C3 units (overridable via NVS URL command)
+#ifndef SMARTGYM_DEFAULT_PROD_SERVER_URL
+#define SMARTGYM_DEFAULT_PROD_SERVER_URL "https://smartgymofficial.netlify.app"
+#endif
+
 // Safety thresholds
 constexpr uint32_t HEARTBEAT_INTERVAL_MS = 4000;
 constexpr uint32_t TELEMETRY_INTERVAL_MS = 1000;

@@ -147,7 +147,11 @@ async function loadVerifiedUserCoachContext(uid: string, idToken: string) {
   });
 }
 
-function authenticateEsp32Middleware(req: RawBodyRequest, res: Response, next: NextFunction): void {
+async function authenticateEsp32Middleware(
+  req: RawBodyRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const deviceId = String(req.headers['x-device-id'] ?? '').trim();
   const timestamp = String(req.headers['x-device-timestamp'] ?? '').trim();
   const signature = String(req.headers['x-device-signature'] ?? '').trim();
@@ -162,7 +166,7 @@ function authenticateEsp32Middleware(req: RawBodyRequest, res: Response, next: N
   }
 
   try {
-    const dev = hardwareRegistry.authenticateDeviceRequest({
+    const dev = await hardwareRegistry.authenticateDeviceRequestPersistent({
       deviceId,
       timestamp,
       signature,
@@ -394,9 +398,11 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
+    const initialDevices = hardwareRegistry.listDevicesForUserSync(uid);
+    let lastSerializedDevices = JSON.stringify(initialDevices);
     const initialPayload = JSON.stringify({
       type: 'devices_snapshot',
-      devices: hardwareRegistry.listDevicesForUserSync(uid),
+      devices: initialDevices,
       serverTime: new Date().toISOString(),
     });
     res.write('retry: 3000\n');
@@ -408,6 +414,33 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
         res.write(': ping\n\n');
       }
     }, 10_000);
+
+    let sharedPollTimer: ReturnType<typeof setInterval> | null = null;
+    if (isServerless && hardwareRegistry.isSharedPersistenceEnabled()) {
+      sharedPollTimer = setInterval(() => {
+        if (res.writableEnded) return;
+        void hardwareRegistry
+          .hydrateUserDevicesFromSharedStore(uid)
+          .then(() => {
+            if (res.writableEnded) return;
+            const nextDevices = hardwareRegistry.listDevicesForUserSync(uid);
+            const nextSerialized = JSON.stringify(nextDevices);
+            if (nextSerialized !== lastSerializedDevices) {
+              lastSerializedDevices = nextSerialized;
+              res.write(
+                `data: ${JSON.stringify({
+                  type: 'devices_snapshot',
+                  devices: nextDevices,
+                  serverTime: new Date().toISOString(),
+                })}\n\n`
+              );
+            }
+          })
+          .catch(() => {
+            // Ignore transient shared store read issues during SSE cycle
+          });
+      }, 2_000);
+    }
 
     let serverlessTimer: ReturnType<typeof setTimeout> | null = null;
     if (maxSseDurationMs > 0) {
@@ -425,6 +458,7 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
       if (cleanedUp) return;
       cleanedUp = true;
       clearInterval(keepAlive);
+      if (sharedPollTimer) clearInterval(sharedPollTimer);
       if (serverlessTimer) clearTimeout(serverlessTimer);
       unsubscribe();
     };
@@ -433,23 +467,27 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
     res.on('close', cleanup);
   });
 
-  app.post('/api/devices/pair/init', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    const parsed = pairInitSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid pairing request.' });
-      return;
+  app.post(
+    '/api/devices/pair/init',
+    requireFirebaseAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const parsed = pairInitSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid pairing request.' });
+        return;
+      }
+      try {
+        const challenge = await hardwareRegistry.initPairingChallengePersistent({
+          ownerUid: req.auth!.uid,
+          machineId: parsed.data.machineId,
+          deviceName: parsed.data.deviceName,
+        });
+        res.status(200).json(challenge);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Pairing init failed.' });
+      }
     }
-    try {
-      const challenge = hardwareRegistry.initPairingChallenge({
-        ownerUid: req.auth!.uid,
-        machineId: parsed.data.machineId,
-        deviceName: parsed.data.deviceName,
-      });
-      res.status(200).json(challenge);
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Pairing init failed.' });
-    }
-  });
+  );
 
   app.post(
     '/api/devices/pair/verify',
@@ -502,10 +540,9 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
-        const device = hardwareRegistry.markDeviceConnecting(
-          String(req.params.deviceId),
-          req.auth!.uid
-        );
+        const deviceId = String(req.params.deviceId);
+        const device = hardwareRegistry.markDeviceConnecting(deviceId, req.auth!.uid);
+        await hardwareRegistry.persistDeviceRecord(deviceId);
         res.status(200).json({ device });
       } catch (err) {
         const statusCode = (err as Error & { statusCode?: number })?.statusCode ?? 400;
@@ -520,10 +557,9 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
-        const device = hardwareRegistry.disconnectDeviceByUser(
-          String(req.params.deviceId),
-          req.auth!.uid
-        );
+        const deviceId = String(req.params.deviceId);
+        const device = hardwareRegistry.disconnectDeviceByUser(deviceId, req.auth!.uid);
+        await hardwareRegistry.persistDeviceRecord(deviceId);
         res.status(200).json({ device });
       } catch (err) {
         const statusCode = (err as Error & { statusCode?: number })?.statusCode ?? 400;
@@ -538,13 +574,15 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
+        const deviceId = String(req.params.deviceId);
         const reason =
           typeof req.body?.reason === 'string' ? req.body.reason : 'User-triggered safety lock';
         const device = hardwareRegistry.triggerSoftwareEmergencyStop(
-          String(req.params.deviceId),
+          deviceId,
           req.auth!.uid,
           reason
         );
+        await hardwareRegistry.persistDeviceRecord(deviceId);
         res.status(200).json({ device });
       } catch (err) {
         const statusCode = (err as Error & { statusCode?: number })?.statusCode ?? 400;
@@ -567,14 +605,16 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
 
       try {
         await hardwareRegistry.hydrateUserDevicesFromFirestore(req.auth!.uid, req.auth!.token);
+        const deviceId = String(req.params.deviceId);
         const result = hardwareRegistry.enqueuePinCommand({
-          deviceId: String(req.params.deviceId),
+          deviceId,
           ownerUid: req.auth!.uid,
           requestId: parsed.data.requestId,
           pinNumber: parsed.data.pinNumber,
           weightKg: parsed.data.weightKg,
           targetReps: parsed.data.targetReps,
         });
+        await hardwareRegistry.persistDeviceRecord(deviceId);
         res.status(result.duplicate ? 200 : 202).json(result);
       } catch (err) {
         const statusCode = (err as Error & { statusCode?: number })?.statusCode ?? 400;
@@ -589,72 +629,98 @@ export function createSmartGymApiApp(options: ApiAppOptions = {}) {
   // 3. ESP32-C3 Firmware Hardware Endpoints (/api/devices/esp32/*)
   // Authenticated strictly with per-device HMAC-SHA256 signatures
   // ==========================================
-  app.post('/api/devices/esp32/heartbeat', authenticateEsp32Middleware, (req: Request, res: Response) => {
-    const parsed = espHeartbeatSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid heartbeat payload.' });
-      return;
-    }
-    const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
-    const device = hardwareRegistry.handleDeviceHeartbeat({
-      device: dev,
-      ...parsed.data,
-    });
-    res.status(200).json({ ok: true, status: device.status, serverTime: new Date().toISOString() });
-  });
-
-  app.post('/api/devices/esp32/telemetry', authenticateEsp32Middleware, (req: Request, res: Response) => {
-    const parsed = espTelemetrySchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid telemetry payload.' });
-      return;
-    }
-    const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
-    const device = hardwareRegistry.handleDeviceTelemetry({
-      device: dev,
-      ...parsed.data,
-    });
-    res.status(200).json({ ok: true, safeToActuate: device.safety.safeToActuate });
-  });
-
-  app.get('/api/devices/esp32/poll', authenticateEsp32Middleware, (req: Request, res: Response) => {
-    const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
-    const pendingCommands = hardwareRegistry.pollPendingCommands(dev);
-    res.status(200).json({ commands: pendingCommands });
-  });
-
-  app.post('/api/devices/esp32/ack', authenticateEsp32Middleware, (req: Request, res: Response) => {
-    const parsed = espAckSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid ack payload.' });
-      return;
-    }
-    const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
-    try {
-      const command = hardwareRegistry.handleDeviceAck({
+  app.post(
+    '/api/devices/esp32/heartbeat',
+    authenticateEsp32Middleware,
+    async (req: Request, res: Response) => {
+      const parsed = espHeartbeatSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid heartbeat payload.' });
+        return;
+      }
+      const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
+      const device = hardwareRegistry.handleDeviceHeartbeat({
         device: dev,
         ...parsed.data,
       });
-      res.status(200).json({ ok: true, command });
-    } catch (err) {
-      const statusCode = (err as Error & { statusCode?: number })?.statusCode ?? 400;
-      res.status(statusCode).json({ error: err instanceof Error ? err.message : 'Ack rejected.' });
+      await hardwareRegistry.persistDeviceRecord(dev.deviceId);
+      res.status(200).json({ ok: true, status: device.status, serverTime: new Date().toISOString() });
     }
-  });
+  );
 
-  app.post('/api/devices/esp32/errors', authenticateEsp32Middleware, (req: Request, res: Response) => {
-    const parsed = espErrorSchema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid error log payload.' });
-      return;
+  app.post(
+    '/api/devices/esp32/telemetry',
+    authenticateEsp32Middleware,
+    async (req: Request, res: Response) => {
+      const parsed = espTelemetrySchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid telemetry payload.' });
+        return;
+      }
+      const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
+      const device = hardwareRegistry.handleDeviceTelemetry({
+        device: dev,
+        ...parsed.data,
+      });
+      await hardwareRegistry.persistDeviceRecord(dev.deviceId);
+      res.status(200).json({ ok: true, safeToActuate: device.safety.safeToActuate });
     }
-    const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
-    const device = hardwareRegistry.recordDeviceError({
-      device: dev,
-      ...parsed.data,
-    });
-    res.status(200).json({ ok: true, status: device.status });
-  });
+  );
+
+  app.get(
+    '/api/devices/esp32/poll',
+    authenticateEsp32Middleware,
+    async (req: Request, res: Response) => {
+      const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
+      const pendingCommands = hardwareRegistry.pollPendingCommands(dev);
+      await hardwareRegistry.persistDeviceRecord(dev.deviceId);
+      res.status(200).json({ commands: pendingCommands });
+    }
+  );
+
+  app.post(
+    '/api/devices/esp32/ack',
+    authenticateEsp32Middleware,
+    async (req: Request, res: Response) => {
+      const parsed = espAckSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid ack payload.' });
+        return;
+      }
+      const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
+      try {
+        const command = hardwareRegistry.handleDeviceAck({
+          device: dev,
+          ...parsed.data,
+        });
+        await hardwareRegistry.persistDeviceRecord(dev.deviceId);
+        res.status(200).json({ ok: true, command });
+      } catch (err) {
+        await hardwareRegistry.persistDeviceRecord(dev.deviceId);
+        const statusCode = (err as Error & { statusCode?: number })?.statusCode ?? 400;
+        res.status(statusCode).json({ error: err instanceof Error ? err.message : 'Ack rejected.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/devices/esp32/errors',
+    authenticateEsp32Middleware,
+    async (req: Request, res: Response) => {
+      const parsed = espErrorSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid error log payload.' });
+        return;
+      }
+      const dev = (req as RawBodyRequest & { espDevice: ReturnType<typeof hardwareRegistry.authenticateDeviceRequest> }).espDevice;
+      const device = hardwareRegistry.recordDeviceError({
+        device: dev,
+        ...parsed.data,
+      });
+      await hardwareRegistry.persistDeviceRecord(dev.deviceId);
+      res.status(200).json({ ok: true, status: device.status });
+    }
+  );
 
   // Return clean 404 JSON for unknown /api/* routes
   app.use('/api', (_req: Request, res: Response) => {

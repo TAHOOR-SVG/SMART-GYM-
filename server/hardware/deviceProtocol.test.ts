@@ -10,6 +10,11 @@ import {
   type DeviceSensorSnapshot,
 } from './deviceProtocol.ts';
 import { HardwareDeviceRegistry } from './deviceRegistry.ts';
+import {
+  decryptDeviceSecretFromStore,
+  encryptDeviceSecretForStore,
+  type HardwarePersistenceAdapter,
+} from './deviceStateStore.ts';
 
 function buildHealthySensors(): DeviceSensorSnapshot {
   const nowIso = new Date().toISOString();
@@ -471,4 +476,95 @@ test('HardwareDeviceRegistry blocks actuation for Wokwi simulator (unverified ha
   });
   assert.equal(afterRoutineHeartbeat.status, 'SAFETY_LOCKED');
   assert.equal(afterRoutineHeartbeat.eStopEngaged, true);
+});
+
+test('HardwareDeviceRegistry shares encrypted secrets, online state, and replay protection across serverless instances', async () => {
+  const sharedMap = new Map<string, string>();
+  const sharedAdapter: HardwarePersistenceAdapter = {
+    async getJson<T>(key: string): Promise<T | null> {
+      const raw = sharedMap.get(key);
+      return raw ? (JSON.parse(raw) as T) : null;
+    },
+    async setJson(key: string, value: unknown): Promise<void> {
+      sharedMap.set(key, JSON.stringify(value));
+    },
+    async deleteKey(key: string): Promise<void> {
+      sharedMap.delete(key);
+    },
+  };
+
+  const encrypted = encryptDeviceSecretForStore('sgdev_roundtrip_secret_987654');
+  assert.ok(encrypted && encrypted.includes('.'));
+  assert.equal(decryptDeviceSecretFromStore(encrypted), 'sgdev_roundtrip_secret_987654');
+  const [ivHex, tagHex, dataHex] = encrypted.split('.');
+  const tamperedTag = `${tagHex[0] === '0' ? '1' : '0'}${tagHex.slice(1)}`;
+  assert.equal(decryptDeviceSecretFromStore(`${ivHex}.${tamperedTag}.${dataHex}`), '');
+
+  const containerA = new HardwareDeviceRegistry(sharedAdapter);
+  const containerB = new HardwareDeviceRegistry(sharedAdapter);
+
+  // Pairing init on Container A, pairing verify on Container B
+  const challenge = await containerA.initPairingChallengePersistent({
+    ownerUid: 'user-serverless',
+    machineId: 'lat-pulldown',
+    deviceName: 'Physical ESP32-C3 Rig',
+  });
+  const paired = await containerB.verifyAndCompletePairing({
+    ownerUid: 'user-serverless',
+    idToken: 'fake-token',
+    pairingCode: challenge.pairingCode,
+    deviceId: 'esp32c3-phys-01',
+    firmwareVersion: '0.4.0-esp32c3',
+  });
+
+  // Ensure plaintext secret is NOT stored unencrypted in shared blob store
+  const rawDeviceBlob = sharedMap.get('device/esp32c3-phys-01') ?? '';
+  assert.ok(rawDeviceBlob.length > 0);
+  assert.equal(rawDeviceBlob.includes(paired.deviceSecret), false);
+
+  // Heartbeat hits Container A (which had never seen the paired device in RAM)
+  const ts = String(Date.now());
+  const hbBody = JSON.stringify({
+    firmwareVersion: '0.4.0-esp32c3',
+    wifiRssiDbm: -48,
+    actuatorVerified: false,
+    eStopEngaged: false,
+  });
+  const sig = signDevicePayload(paired.deviceSecret, ts, hbBody);
+
+  const authedOnA = await containerA.authenticateDeviceRequestPersistent({
+    deviceId: 'esp32c3-phys-01',
+    timestamp: ts,
+    signature: sig,
+    rawBody: hbBody,
+    nonce: 'nonce-serverless-1',
+  });
+  containerA.handleDeviceHeartbeat({
+    device: authedOnA,
+    firmwareVersion: '0.4.0-esp32c3',
+    wifiRssiDbm: -48,
+    actuatorVerified: false,
+    eStopEngaged: false,
+  });
+  await containerA.persistDeviceRecord('esp32c3-phys-01');
+
+  // Container B reads shared store and sees device ONLINE with fresh heartbeat
+  await containerB.hydrateUserDevicesFromSharedStore('user-serverless');
+  const snapshotOnB = containerB.listDevicesForUserSync('user-serverless')[0];
+  assert.equal(snapshotOnB.status, 'ONLINE');
+  assert.equal(snapshotOnB.wifiRssiDbm, -48);
+  assert.equal(snapshotOnB.safety.safeToActuate, false);
+
+  // Replaying the exact same nonce on Container B fails
+  await assert.rejects(
+    () =>
+      containerB.authenticateDeviceRequestPersistent({
+        deviceId: 'esp32c3-phys-01',
+        timestamp: ts,
+        signature: sig,
+        rawBody: hbBody,
+        nonce: 'nonce-serverless-1',
+      }),
+    /Replay detected/i
+  );
 });

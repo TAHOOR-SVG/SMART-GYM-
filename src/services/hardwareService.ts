@@ -169,9 +169,10 @@ export function subscribeHardwareDevicesStream(params: {
   let reconnectTimer: number | null = null;
   let consecutiveFailures = 0;
 
-  const scheduleReconnect = () => {
+  const scheduleReconnect = (overrideDelayMs?: number) => {
     if (closed || reconnectTimer !== null) return;
-    const delayMs = Math.min(60_000, 4000 * Math.pow(2, Math.min(consecutiveFailures, 4)));
+    const delayMs =
+      overrideDelayMs ?? Math.min(60_000, 4000 * Math.pow(2, Math.min(consecutiveFailures, 4)));
     reconnectTimer = window.setTimeout(() => {
       reconnectTimer = null;
       void start();
@@ -183,14 +184,18 @@ export function subscribeHardwareDevicesStream(params: {
     const currentUser = auth.currentUser;
     if (!currentUser) return;
 
+    let receivedHealthyCycle = false;
+
     try {
       const token = await currentUser.getIdToken();
       if (closed) return;
       source = new EventSource(apiUrl(`/api/devices/stream?token=${encodeURIComponent(token)}`));
       source.onopen = () => {
+        receivedHealthyCycle = true;
         consecutiveFailures = 0;
       };
       source.onmessage = (event) => {
+        receivedHealthyCycle = true;
         consecutiveFailures = 0;
         try {
           const parsed = JSON.parse(event.data) as {
@@ -205,10 +210,15 @@ export function subscribeHardwareDevicesStream(params: {
         }
       };
       source.onerror = () => {
-        consecutiveFailures += 1;
         source?.close();
         source = null;
-        scheduleReconnect();
+        if (receivedHealthyCycle) {
+          consecutiveFailures = 0;
+          scheduleReconnect(3000);
+        } else {
+          consecutiveFailures += 1;
+          scheduleReconnect();
+        }
       };
     } catch (err) {
       consecutiveFailures += 1;

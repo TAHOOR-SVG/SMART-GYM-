@@ -937,7 +937,7 @@ export default function MachineControlPage() {
       >
         {issuedSecretModal && (
           <div className="space-y-3 text-xs">
-            <div className="rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] p-3 space-y-2">
+            <div className="rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] p-3 space-y-2.5">
               <div className="flex items-center gap-2 font-semibold text-[var(--sg-text-primary)]">
                 <KeyRound className="h-4 w-4 text-[#E63946]" aria-hidden="true" />
                 <span>Device ID: {issuedSecretModal.deviceId}</span>
@@ -945,17 +945,52 @@ export default function MachineControlPage() {
               <p className="font-mono break-all text-emerald-300 bg-black/30 p-2 rounded">
                 {issuedSecretModal.deviceSecret}
               </p>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(issuedSecretModal.deviceSecret);
-                  pushToast({ title: 'Device secret copied', variant: 'success' });
-                }}
-              >
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                Copy Device Secret
-              </Button>
+              <div className="space-y-1">
+                <p className="font-medium text-[var(--sg-text-secondary)]">
+                  Serial Monitor Command (115200 baud)
+                </p>
+                <p className="font-mono break-all text-amber-300 bg-black/30 p-2 rounded">
+                  {`PAIR ${issuedSecretModal.deviceId} ${issuedSecretModal.deviceSecret}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(issuedSecretModal.deviceSecret);
+                    pushToast({ title: 'Device secret copied', variant: 'success' });
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy Device Secret
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(
+                      `PAIR ${issuedSecretModal.deviceId} ${issuedSecretModal.deviceSecret}`
+                    );
+                    pushToast({ title: 'Serial PAIR command copied', variant: 'success' });
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy PAIR Command
+                </Button>
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--sg-bg-secondary)] border border-[var(--sg-border)] p-3 space-y-1 text-[var(--sg-text-secondary)]">
+              <p className="font-semibold text-[var(--sg-text-primary)]">Physical ESP32-C3 Setup</p>
+              <p>
+                1. If Wi-Fi was not set at build time, send{' '}
+                <span className="font-mono text-[var(--sg-text-primary)]">WIFI YourSSID|YourPassword</span>{' '}
+                in Serial Monitor.
+              </p>
+              <p>
+                2. Paste the <span className="font-mono text-[var(--sg-text-primary)]">PAIR</span> command
+                above and press Enter. The board immediately begins sending signed HTTPS heartbeats.
+              </p>
             </div>
           </div>
         )}

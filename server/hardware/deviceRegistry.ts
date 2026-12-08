@@ -26,6 +26,14 @@ import {
   type PositionFeedbackMode,
   type SensorHealthState,
 } from './deviceProtocol.ts';
+import {
+  createNetlifyHardwarePersistenceAdapter,
+  decryptDeviceSecretFromStore,
+  encryptDeviceSecretForStore,
+  type HardwarePersistenceAdapter,
+  type PersistedDeviceRecord,
+  type PersistedPairingChallenge,
+} from './deviceStateStore.ts';
 
 interface PairingChallenge {
   pairingCode: string;
@@ -96,7 +104,12 @@ export class HardwareDeviceRegistry {
   private readonly challenges = new Map<string, PairingChallenge>();
   private readonly sseClients = new Map<string, Set<Response>>();
   private readonly hydratedUsers = new Set<string>();
+  private readonly persistence: HardwarePersistenceAdapter | null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+
+  constructor(persistence: HardwarePersistenceAdapter | null = null) {
+    this.persistence = persistence;
+  }
 
   startWatchdog(): void {
     if (this.watchdogTimer) return;
@@ -160,8 +173,13 @@ export class HardwareDeviceRegistry {
   }
 
   private toSnapshot(dev: StoredDeviceRecord): HardwareDeviceSnapshot {
+    const effectiveStatus: HardwareDeviceStatus =
+      dev.status === 'ONLINE' && !isHeartbeatFresh(dev.lastHeartbeatAt)
+        ? 'OFFLINE'
+        : dev.status;
+
     const safety = evaluateSafetyInterlocks({
-      status: dev.status,
+      status: effectiveStatus,
       lastHeartbeatAt: dev.lastHeartbeatAt,
       eStopEngaged: dev.eStopEngaged,
       actuatorVerified: dev.actuatorVerified,
@@ -174,7 +192,7 @@ export class HardwareDeviceRegistry {
       deviceName: dev.deviceName,
       ownerUid: dev.ownerUid,
       machineId: dev.machineId,
-      status: dev.status,
+      status: effectiveStatus,
       firmwareVersion: dev.firmwareVersion,
       actuatorVerified: dev.actuatorVerified,
       wifiRssiDbm: dev.wifiRssiDbm,
@@ -226,7 +244,114 @@ export class HardwareDeviceRegistry {
     }
   }
 
+  private serializeDeviceForStore(dev: StoredDeviceRecord): PersistedDeviceRecord {
+    return {
+      deviceId: dev.deviceId,
+      deviceName: dev.deviceName,
+      ownerUid: dev.ownerUid,
+      machineId: dev.machineId,
+      deviceSecretHash: dev.deviceSecretHash,
+      encryptedSecretRuntime: encryptDeviceSecretForStore(dev.deviceSecretRuntime),
+      status: dev.status,
+      firmwareVersion: dev.firmwareVersion,
+      actuatorVerified: dev.actuatorVerified,
+      wifiRssiDbm: dev.wifiRssiDbm,
+      lastHeartbeatAt: dev.lastHeartbeatAt,
+      pairedAt: dev.pairedAt,
+      eStopEngaged: dev.eStopEngaged,
+      softwareEstopLatched: dev.softwareEstopLatched,
+      safetyLockReason: dev.safetyLockReason,
+      currentPin: dev.currentPin,
+      requestedPin: dev.requestedPin,
+      pins: dev.pins,
+      sensors: dev.sensors,
+      commands: dev.commands.slice(0, 40),
+      seenRequestIds: Array.from(dev.seenRequestIds).slice(-100),
+      seenAuthNonces: Array.from(dev.seenAuthNonces.entries()).slice(-120),
+      errorLogs: dev.errorLogs.slice(0, 30),
+      lastConfirmedOperation: dev.lastConfirmedOperation,
+    };
+  }
+
+  private deserializeDeviceFromStore(raw: PersistedDeviceRecord): StoredDeviceRecord {
+    return {
+      deviceId: raw.deviceId,
+      deviceName: raw.deviceName,
+      ownerUid: raw.ownerUid,
+      machineId: raw.machineId,
+      deviceSecretHash: raw.deviceSecretHash,
+      deviceSecretRuntime: decryptDeviceSecretFromStore(raw.encryptedSecretRuntime),
+      status: raw.status,
+      firmwareVersion: raw.firmwareVersion,
+      actuatorVerified: raw.actuatorVerified,
+      wifiRssiDbm: raw.wifiRssiDbm,
+      lastHeartbeatAt: raw.lastHeartbeatAt,
+      pairedAt: raw.pairedAt,
+      eStopEngaged: raw.eStopEngaged,
+      softwareEstopLatched: raw.softwareEstopLatched,
+      safetyLockReason: raw.safetyLockReason,
+      currentPin: raw.currentPin,
+      requestedPin: raw.requestedPin,
+      pins: raw.pins ?? createDefaultPins(),
+      sensors: raw.sensors ?? createDefaultSensors(),
+      commands: Array.isArray(raw.commands) ? raw.commands : [],
+      seenRequestIds: new Set(Array.isArray(raw.seenRequestIds) ? raw.seenRequestIds : []),
+      seenAuthNonces: new Map(Array.isArray(raw.seenAuthNonces) ? raw.seenAuthNonces : []),
+      errorLogs: Array.isArray(raw.errorLogs) ? raw.errorLogs : [],
+      lastConfirmedOperation: raw.lastConfirmedOperation ?? null,
+    };
+  }
+
+  async persistDeviceRecord(deviceId: string): Promise<void> {
+    if (!this.persistence) return;
+    const dev = this.devices.get(deviceId);
+    if (!dev) return;
+    await this.persistence.setJson(`device/${deviceId}`, this.serializeDeviceForStore(dev));
+    const userKey = `user-devices/${dev.ownerUid}`;
+    const existingList = (await this.persistence.getJson<string[]>(userKey)) ?? [];
+    if (!existingList.includes(deviceId)) {
+      await this.persistence.setJson(userKey, [...existingList, deviceId]);
+    }
+  }
+
+  async hydrateDeviceFromSharedStore(deviceId: string): Promise<StoredDeviceRecord | null> {
+    if (!this.persistence) {
+      return this.devices.get(deviceId) ?? null;
+    }
+    const stored = await this.persistence.getJson<PersistedDeviceRecord>(`device/${deviceId}`);
+    if (!stored || !stored.deviceId) {
+      return this.devices.get(deviceId) ?? null;
+    }
+    const record = this.deserializeDeviceFromStore(stored);
+    this.devices.set(deviceId, record);
+    return record;
+  }
+
+  async hydrateUserDevicesFromSharedStore(uid: string): Promise<void> {
+    if (!this.persistence) return;
+    const deviceIds = await this.persistence.getJson<string[]>(`user-devices/${uid}`);
+    if (!Array.isArray(deviceIds)) return;
+
+    const validIds = new Set<string>(deviceIds);
+    for (const [existingId, existingDev] of this.devices.entries()) {
+      if (existingDev.ownerUid === uid && !validIds.has(existingId)) {
+        this.devices.delete(existingId);
+      }
+    }
+
+    await Promise.all(
+      deviceIds.map(async (id) => {
+        if (!id) return;
+        const stored = await this.persistence!.getJson<PersistedDeviceRecord>(`device/${id}`);
+        if (stored && stored.ownerUid === uid) {
+          this.devices.set(id, this.deserializeDeviceFromStore(stored));
+        }
+      })
+    );
+  }
+
   async hydrateUserDevicesFromFirestore(uid: string, idToken: string): Promise<void> {
+    await this.hydrateUserDevicesFromSharedStore(uid);
     if (this.hydratedUsers.has(uid)) return;
     try {
       const docs = await listFirestoreCollectionAsUser<Record<string, unknown>>(
@@ -313,6 +438,29 @@ export class HardwareDeviceRegistry {
     };
   }
 
+  async initPairingChallengePersistent(params: {
+    ownerUid: string;
+    machineId: string;
+    deviceName: string;
+  }): Promise<{
+    pairingCode: string;
+    machineId: string;
+    deviceName: string;
+    expiresAt: string;
+  }> {
+    const result = this.initPairingChallenge(params);
+    if (this.persistence) {
+      const challenge = this.challenges.get(result.pairingCode);
+      if (challenge) {
+        await this.persistence.setJson(
+          `challenge/${result.pairingCode}`,
+          challenge as PersistedPairingChallenge
+        );
+      }
+    }
+    return result;
+  }
+
   async verifyAndCompletePairing(params: {
     ownerUid: string;
     idToken: string;
@@ -325,7 +473,16 @@ export class HardwareDeviceRegistry {
     deviceSecret: string;
   }> {
     const code = params.pairingCode.trim().toUpperCase();
-    const challenge = this.challenges.get(code);
+    let challenge = this.challenges.get(code);
+    if (!challenge && this.persistence) {
+      const fromStore = await this.persistence.getJson<PersistedPairingChallenge>(
+        `challenge/${code}`
+      );
+      if (fromStore) {
+        challenge = fromStore;
+        this.challenges.set(code, fromStore);
+      }
+    }
     if (!challenge) {
       throw new Error('Pairing code not found. Generate a fresh pairing code.');
     }
@@ -334,6 +491,9 @@ export class HardwareDeviceRegistry {
     }
     if (challenge.claimed || Date.now() > challenge.expiresAtMs) {
       this.challenges.delete(code);
+      if (this.persistence) {
+        await this.persistence.deleteKey(`challenge/${code}`);
+      }
       throw new Error('Pairing code has expired or already been used.');
     }
 
@@ -344,6 +504,10 @@ export class HardwareDeviceRegistry {
       );
     }
 
+    if (this.persistence) {
+      await this.hydrateDeviceFromSharedStore(cleanDeviceId);
+    }
+
     const existing = this.devices.get(cleanDeviceId);
     if (existing && existing.ownerUid !== params.ownerUid) {
       throw new Error('This ESP32-C3 device ID is currently paired to another account.');
@@ -351,6 +515,9 @@ export class HardwareDeviceRegistry {
 
     challenge.claimed = true;
     this.challenges.delete(code);
+    if (this.persistence) {
+      await this.persistence.deleteKey(`challenge/${code}`);
+    }
 
     const deviceSecret = generateDeviceSecret();
     const nowIso = new Date().toISOString();
@@ -384,6 +551,7 @@ export class HardwareDeviceRegistry {
 
     this.devices.set(cleanDeviceId, record);
     this.hydratedUsers.add(params.ownerUid);
+    await this.persistDeviceRecord(cleanDeviceId);
 
     // Persist metadata in user-isolated Firestore doc (never store plaintext secret!)
     try {
@@ -435,6 +603,15 @@ export class HardwareDeviceRegistry {
   }): Promise<void> {
     this.getOwnedDeviceOrThrow(params.deviceId, params.ownerUid);
     this.devices.delete(params.deviceId);
+    if (this.persistence) {
+      await this.persistence.deleteKey(`device/${params.deviceId}`);
+      const userKey = `user-devices/${params.ownerUid}`;
+      const existingList = (await this.persistence.getJson<string[]>(userKey)) ?? [];
+      await this.persistence.setJson(
+        userKey,
+        existingList.filter((id) => id !== params.deviceId)
+      );
+    }
     try {
       await deleteFirestoreDocAsUser(
         `users/${params.ownerUid}/devices/${params.deviceId}`,
@@ -621,6 +798,24 @@ export class HardwareDeviceRegistry {
     dev.seenAuthNonces.set(replayKey, nowMs);
 
     return dev;
+  }
+
+  isSharedPersistenceEnabled(): boolean {
+    return Boolean(this.persistence);
+  }
+
+  async authenticateDeviceRequestPersistent(params: {
+    deviceId: string;
+    timestamp: string;
+    signature: string;
+    rawBody: string;
+    nonce?: string;
+    nowMs?: number;
+  }): Promise<StoredDeviceRecord> {
+    if (this.persistence) {
+      await this.hydrateDeviceFromSharedStore(params.deviceId);
+    }
+    return this.authenticateDeviceRequest(params);
   }
 
   handleDeviceHeartbeat(params: {
@@ -867,4 +1062,6 @@ export class HardwareDeviceRegistry {
   }
 }
 
-export const hardwareRegistry = new HardwareDeviceRegistry();
+export const hardwareRegistry = new HardwareDeviceRegistry(
+  createNetlifyHardwarePersistenceAdapter()
+);

@@ -9,21 +9,22 @@ public:
   void update();
   bool isEngaged() const;
   void latchSoftwareStop(const char* reason);
+  void latchServerSoftwareStop(const char* reason);
   bool clearLatchIfHardwareReleased();
+  bool clearSoftwareLatch();
   String getReason() const;
 
 #if WOKWI_SIMULATION == 1
-  void latchServerSoftwareStop(const char* reason);
   bool clearSimulationLatch();
 #endif
 
 private:
   volatile bool _hardwareTripped = false;
   bool _softwareLatched = false;
+  bool _serverSoftwareLocked = false;
   String _reason;
 #if WOKWI_SIMULATION == 1
   bool _simButtonLatched = false;
-  bool _serverSoftwareLocked = false;
   int _lastBtnState = HIGH;
   uint32_t _lastBtnDebounceMs = 0;
 #endif
