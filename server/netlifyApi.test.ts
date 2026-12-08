@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
-import { createSmartGymApiApp } from '../../server/app.ts';
-import { dispatchWebRequestToExpress, normalizeNetlifyApiUrl } from './api.ts';
+import { createSmartGymApiApp } from './app.ts';
+import { dispatchWebRequestToExpress, normalizeNetlifyApiUrl } from '../netlify/functions/api.ts';
 
 test('normalizeNetlifyApiUrl maps rewritten Netlify function paths back to /api/*', () => {
   assert.equal(
